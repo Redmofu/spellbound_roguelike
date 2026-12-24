@@ -150,11 +150,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 .hc.cool{filter:grayscale(1) brightness(.5)}.hc.cool i{filter:brightness(2)}
 .hc.empty{border:2px dashed rgba(243,226,211,.3)}
 .hc.next{flex:0 1 46px;margin-left:4px}
+/* A card drawn on top of the four: framed in white, with the casts it stays for */
+.hc.extra .slot{filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 5px rgba(255,255,255,.7))}.hc.extra .nx{color:#fff}
+.hc.ghost{position:fixed;z-index:8;pointer-events:none;flex:none;max-width:none;transition:none}
+.hc,.hc.ghost{transform-origin:0 0}.hc.ghost{transform-origin:50% 50%}
 .hc.next .name{display:none}.hc.next .spellc .art{height:70%}
-.hc.next .nx{left:0;right:0;bottom:100%;margin-bottom:5px;text-align:center;font-size:12px;line-height:1;text-shadow:0 1px 2px #000}
-.hc.enter{animation:cardin .5s ease-out}
-/* a new card slides in and flashes, so you notice what just arrived */
-@keyframes cardin{0%{transform:translateY(45%) scale(.85);opacity:0}45%{transform:none;opacity:1;filter:brightness(1.7)}}
+.hc.next .nx,.hc.extra .nx{left:-8px;right:-8px;white-space:nowrap;bottom:100%;margin-bottom:5px;text-align:center;font-size:12px;line-height:1;text-shadow:0 1px 2px #000}
 #peek{position:absolute;left:6px;right:6px;bottom:var(--handh,138px);z-index:6;display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none}
 #peek .card{max-width:260px;width:100%;border:2px solid var(--gold);box-shadow:0 8px 30px rgba(0,0,0,.6)}
 #peek canvas{width:56px;height:56px;float:right;margin:0 0 0 8px;border-radius:0}
@@ -447,7 +448,7 @@ button.relic{border:0;padding:3px}
     display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:8px 0}
   .deal>.spellc{flex:none;width:min(var(--cap),(var(--row) - 40px)/5)}
   .deal:not(:has(>:nth-child(5)))>.spellc{width:min(var(--cap),(var(--row) - 30px)/4)}
-  .deal:has(.price){--off:128px;gap:20px 10px;margin-bottom:18px}
+  .deal:has(.price){--off:142px;gap:20px 10px;margin-bottom:18px}
   .fuse{order:1;flex:1 1 0;max-width:400px;font-size:15px;line-height:1.15;text-shadow:0 1px 3px #000}
   .deal .item .txt{font-size:10.6cqw}.deal .item:not(.shaped) .txt{left:9%;right:9%}
   @media (max-width:700px){.head>h2+p,.page>p{font-size:14px}}
@@ -489,7 +490,7 @@ button.relic{border:0;padding:3px}
   #peek{bottom:auto;top:-52px}
   #bossbar:not(.hidden)~#tip{top:calc(64px + var(--safe-top))}
 }
-@media (prefers-reduced-motion:reduce){.bar i,#banner,#padmsg,.hc{transition:none}.hc.enter{animation:none}}
+@media (prefers-reduced-motion:reduce){.bar i,#banner,#padmsg,.hc{transition:none}}
 </style>
 </head>
 <body>

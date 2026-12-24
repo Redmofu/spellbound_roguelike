@@ -2028,7 +2028,7 @@ function supportEffect(name, s, grade) {
     setTimeout(() => {
       if (!hand) return;
       for (let i = 0; i < hand.slots.length; i++) { const c = hand.slots[i]; if (c && c.name !== 'hex' && hand.queue.length) { hand.queue.push({ ...c, cool: 0 }); hand.slots[i] = hand.queue.shift(); } }
-      hand.ver++;
+      hand.swept = true; hand.ver++;
     }, 0);
     if (s.mp) gainMp(s.mp);
   }
@@ -2466,7 +2466,7 @@ function refillHand() {
   hand.ver++;
 }
 function playCard(i, burn = false) {
-  const c = hand.slots[i];
+  const c = hand.slots[i]; hand.cast = c.id;
   // only hexes already sitting in the hand count this cast
   const expired = hand.slots.map((h, j) => j !== i && h && h.name === 'hex' && --h.hex <= 0);
   if (burn) { hand.slots[i] = hand.queue.shift() || null; num(P.x, 3, P.z, `${SPELLS[c.name].name} burned`, '#ff9875'); }
@@ -2533,16 +2533,51 @@ function cardFace(el, c) {
   if (!c) return;
   if (hex) drawHex(el.querySelector('.gl')); else drawGlyph(el.querySelector('.gl'), c.name, false, INK);
   fitCards(el);
-  el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter');
 }
 let handVer = -1;
 // Rebuilds changed tiles when the hand changes; dims cards you can't afford each frame.
+// ---- Seeing the cards move: where each card was before a change, and how it gets to its new place ----
+const handBoxes = () => [...$('hand').querySelectorAll('.hc')].filter(t => t.dataset.id && !t.classList.contains('hidden')).map(t => ({ id: t.dataset.id, q: t.getBoundingClientRect(), el: t }));
+function ghostOf(t) {
+  const g = t.cloneNode(true), from = t.querySelectorAll('canvas');
+  g.querySelectorAll('canvas').forEach((c, i) => { if (from[i].width) c.getContext('2d').drawImage(from[i], 0, 0); });
+  g.querySelectorAll('.nx, u, i').forEach(x => x.remove());
+  g.className = 'hc ghost';
+  return g;
+}
+// The cast card flies to the hero. A swept or returned card goes back to the deck, at the right. New cards come from there one by one.
+function moveCards(before) {
+  const now = handBoxes(); if (!now.length || !now[0].q.width || calm.matches) return;
+  const deck = now.at(-1).q, shown = new Set(now.map(c => c.id)), swept = hand.swept; hand.swept = false;
+  let gone = 0, dealt = 0;
+  for (const b of before) {
+    if (shown.has(b.id) || !b.q.width) continue;
+    const g = b.ghost; g.style.cssText = `left:${b.q.left}px;top:${b.q.top}px;width:${b.q.width}px;height:${b.q.height}px`;
+    $('app').append(g);
+    let to, time = 300, delay = 0;
+    if (b.id === `${hand.cast}`) {
+      vtmp.set(P.x, 0.8, P.z).project(camera);
+      to = `translate(${(vtmp.x * 0.5 + 0.5) * innerWidth - b.q.left - b.q.width / 2}px,${(-vtmp.y * 0.5 + 0.5) * innerHeight - b.q.top - b.q.height / 2}px) scale(.15) rotate(-20deg)`;
+    } else { to = `translate(${innerWidth - b.q.left}px,${deck.top - b.q.top}px) scale(.7) rotate(14deg)`; time = 420; delay = swept ? gone++ * 45 : 0; }
+    g.animate([{ transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.55 }, { transform: to, opacity: 0 }], { duration: time, delay, easing: 'cubic-bezier(.5,0,.9,.6)', fill: 'both' }).onfinish = () => g.remove();
+  }
+  hand.cast = null;
+  now.forEach((c, i) => {
+    const was = before.find(b => b.id === c.id), next = i === now.length - 1, q = c.q;
+    if (was && Math.abs(was.q.left - q.left) < 2 && Math.abs(was.q.width - q.width) < 2) return;
+    const from = was ? was.q : { left: innerWidth, top: deck.top, width: deck.width }, fresh = !was || (!next && was.next);
+    const delay = was ? 0 : (swept ? 200 : 60) + dealt++ * 70;
+    c.el.animate([{ transform: `translate(${from.left - q.left}px,${from.top - q.top}px) scale(${from.width / q.width})`, filter: 'brightness(1)' }, { transform: 'none', filter: fresh ? 'brightness(1.8)' : 'brightness(1)', offset: 0.7 }, { transform: 'none', filter: 'brightness(1)' }], { duration: 340, delay, easing: 'ease-out', fill: 'backwards' });
+  });
+}
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
 function handUi() {
   const box = $('hand');
   if (!hand || !run) { box.innerHTML = ''; handVer = -1; return; }
-  const NS = hand.slots.length;
+  const NS = hand.slots.length, moved = handVer !== hand.ver && state === 'room';
+  const before = moved ? handBoxes().map((b, i, all) => ({ ...b, next: i === all.length - 1, ghost: ghostOf(b.el) })) : null;
   if (box.children.length !== NS + 1) {
-    box.innerHTML = Array.from({ length: NS }, (_, i) => `<div class="hc" data-slot="${i}"><div class="slot"></div><i></i><u></u></div>`).join('') + '<div class="hc next"><div class="slot"></div><i></i><u></u><span class="nx">Next</span></div>';
+    box.innerHTML = Array.from({ length: NS }, (_, i) => `<div class="hc${i >= HAND ? ' extra' : ''}" data-slot="${i}"><div class="slot"></div><i></i><u></u>${i >= HAND ? '<span class="nx"></span>' : ''}</div>`).join('') + '<div class="hc next"><div class="slot"></div><i></i><u></u><span class="nx">Next</span></div>';
     handVer = -1;
   }
   const tiles = box.querySelectorAll('.hc');
@@ -2552,6 +2587,8 @@ function handUi() {
     const nx = hand.queue[0] || null, nt = tiles[NS];
     if (nt.dataset.id !== String(nx ? nx.id : '')) cardFace(nt, nx);
     nt.classList.toggle('hidden', !nx);
+    const ex = box.querySelector('.extra .nx'); if (ex) ex.textContent = hand.quick > 1 ? `${hand.quick} casts` : 'Last cast';
+    if (moved) moveCards(before);
   }
   // Primes: cards the last spell would change glow gold and name the combo.
   const nowT = performance.now() / 1000, primer = lastCast && nowT - lastCast.t < PRIME_WINDOW ? lastCast.name : null;
@@ -3025,7 +3062,7 @@ const KEYWORDS = {
   charge: ['Charge', 'charge', '+1 per Lightning card you cast, up to 5.'],
   chain: ['Chain', 'chains?', 'Jumps to nearby enemies. The number is how many it hits.'],
   pierce: ['Pierce', 'pierces?', 'Hits everyone in line.'],
-  draw: ['Draw a card', 'draws? (?:a|1) card', '1 extra card in hand for a few casts.'],
+  draw: ['Draw a card', 'draws? (?:a|1) card', '1 extra card in hand. It goes back after 2 casts.'],
   summon: ['Summon', 'summons?', 'Fights for you. Up to 3.'],
   hex: ['Hex', 'hex(?:es)?', 'Clogs your hand. Cast 2 other spells to clear it.'],
 };
@@ -3254,7 +3291,7 @@ const EVENTS = [
   }),
   () => {
     const target = pick(Object.keys(run.spells).filter(s => s !== 'slash').concat(['frost', 'ward', 'lightning']));
-    return { title: 'Sealed Vault', text: `Draw ${SPELLS[target].name} to open the door. You have 3 tries.`, puzzle: target };
+    return { title: 'Sealed Vault', text: `Draw ${SPELLS[target].name} to open the door. Inside: 50 gold and an upgraded card. You have 3 tries.`, puzzle: target };
   },
   () => ({
     title: 'Rune Carver', text: 'A dwarf can carve a rune into one of your spells.', leave: true,
@@ -3266,11 +3303,12 @@ const EVENTS = [
   }),
   () => {
     const a = randomPotion(); let b = randomPotion(); while (b === a) b = randomPotion();
+    const one = id => ({ ...potionItem(id), run: () => { gainPotion(id, () => eventResult('Alchemy Lab', `You took ${POTIONS[id].name}.`)); return null; } });
     return {
-      title: 'Alchemy Lab', text: 'Two old flasks still glow.', leave: true,
+      title: 'Alchemy Lab', text: 'Take one of the flasks, or both for 2 HP.', leave: true,
       options: [
-        { ...potionItem(a), run: () => { gainPotion(a, () => eventResult('Alchemy Lab', `You took ${POTIONS[a].name}.`)); return null; } },
-        { title: 'Take both', kind: 'Potions', desc: `${POTIONS[a].name} and ${POTIONS[b].name}, but a flask cuts you.`, cost: '2 HP', art: potionBottle(a) + potionBottle(b), can: () => run.hp > 2, run: () => { run.hp -= 2; gainPotion(a, () => gainPotion(b, () => eventResult('Alchemy Lab', 'You took both potions and lost 2 HP.'))); return null; } },
+        one(a), one(b),
+        { title: 'Take both', kind: 'Potions', desc: 'You get both, but one cuts you.', cost: '2 HP', art: potionBottle(a) + potionBottle(b), can: () => run.hp > 2, run: () => { run.hp -= 2; gainPotion(a, () => gainPotion(b, () => eventResult('Alchemy Lab', 'You took both potions and lost 2 HP.'))); return null; } },
       ],
     };
   },
