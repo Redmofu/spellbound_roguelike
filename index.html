@@ -227,7 +227,6 @@ p{margin:6px 0 12px;max-width:62ch}
 /* ---- Spell cards: upright 5:7 cards. Zones are fixed fractions of the card, text scales with its width (cqw) ---- */
 .deal{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:14px 0 20px}
 .spellc{--c:#c2aba3;--rar:#c9c0bc;display:block;width:100%;padding:0;border:0;background:none;text-align:center;color:#2a1412;filter:drop-shadow(0 7px 7px rgba(0,0,0,.55));transition:transform .12s}
-.spellc.r-uncommon{--rar:#e0564a}.spellc.r-rare{--rar:#f2a59c}.spellc.r-fusion{--rar:#ff907f}
 .spellc .in{position:relative;display:block;width:100%;aspect-ratio:5/7;container-type:inline-size}
 .spellc .in>span{position:absolute}
 .spellc .face{inset:0}
@@ -248,12 +247,17 @@ p{margin:6px 0 12px;max-width:62ch}
 /* Spell cards: element colour all over, the shape to draw, the name, a strip with the effect; deck cards add the text on paper */
 .spell .fill{fill:var(--c)}.spellc .half{fill:none}.spell.r-fusion .half{fill:var(--c2)}
 .spell .paper{stroke:none}.inhand .paper{display:none}
-.spell.r-common{--rar:#1b0b0a}.spell.r-uncommon{--rar:#d60d00}.spell.r-rare,.spell.r-fusion{--rar:#ffd9d3}
+/* The outline is dark on every card: a coloured one means "selected". Rarity is on the strip: brown, deep red, or bright red with points. */
+.spell{--rar:#1b0b0a}
 .spell .art{top:4%;height:38%;background:none}
 .spell .art canvas.gl{inset:0;margin:auto;width:auto;height:100%;background:none}
 .spell .art canvas.fx{display:none}
 .spell .name{left:4%;right:4%;top:42.5%;height:9.5%;font-size:11.5cqw;white-space:nowrap}
-.spell .strip{left:8%;right:8%;top:52.5%;height:10%;display:flex;justify-content:center;align-items:center;gap:7cqw;font-size:11.5cqw;line-height:1;color:#fff3ee;background:#2a1412}
+.spell .strip{left:8%;right:8%;top:52.5%;height:10%;display:flex;justify-content:center;align-items:center;gap:7cqw;font-size:11.5cqw;line-height:1;color:#fff3ee;isolation:isolate}
+.spell .strip::before,.spell .strip::after{content:'';position:absolute;z-index:-1;inset:0;background:#2a1412}.spell .strip::after{display:none}
+.r-uncommon .strip::before{background:#94190f}
+:is(.r-rare,.r-fusion) .strip::before{inset:-14% -13%;clip-path:polygon(0 0,9% 10%,91% 10%,100% 0,96.500% 50%,100% 100%,91% 90%,9% 90%,0 100%,3.500% 50%)}
+:is(.r-rare,.r-fusion) .strip::after{display:block;inset:-3% -10%;background:#d60d00;clip-path:polygon(0 0,8% 8%,92% 8%,100% 0,97% 50%,100% 100%,92% 92%,8% 92%,0 100%,3% 50%)}
 .strip span{display:flex;align-items:center;gap:2.5cqw;white-space:nowrap}
 .strip b{font-weight:400}
 .strip .ico{width:.85em;height:.85em}
@@ -432,7 +436,7 @@ button.relic{border:0;padding:3px}
   #peek{position:fixed;left:auto;right:10px;width:min(300px,86vw);top:calc(var(--under) + 4px);bottom:auto}#peek .card{max-width:none}
   #bossbar{transform:none;top:calc(3px + var(--safe-top));left:34px;right:134px;width:auto}#app:has(#bossbar:not(.hidden)) #meta{visibility:hidden} /* takes the gold line's place */
   #bossrhythm{position:fixed;left:0;right:0;top:calc(var(--under) - 6px)}#bossname{white-space:nowrap}
-  #tip,#bossbar:not(.hidden)~#tip{top:auto;bottom:calc(100% - var(--split) + 6px)}}
+  #tip,#bossbar:not(.hidden)~#tip{top:calc(var(--under) + 2px)}}
 @media (orientation:landscape) and (min-height:600px){.hc{flex-basis:96px}.hc.next{flex-basis:60px}#peek{--handh:180px}}
 /* ---- Low sideways screens: a phone on its side, above all inside the Claude app, whose bar and margins leave about 750 x 312.
    One-line headings, cards sized to the height so a whole row fits, buttons always in view. ---- */
