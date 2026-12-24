@@ -1269,8 +1269,9 @@ grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping; grassTex.repeat.set(20, 
 function buildRoom(kind) {
   if (room) scene.remove(room.g);
   const g = new THREE.Group();
-  const outside = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), new THREE.MeshLambertMaterial({ map: grassTex }));
+  const outside = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), new THREE.MeshLambertMaterial({ map: grassTex, depthWrite: false }));
   outside.rotation.x = -Math.PI / 2; outside.position.y = -0.02; g.add(outside);
+  outside.renderOrder = -1; // painted first and without depth: it lies so close under the floor that it could show through
   const fl = floorTex.clone(); fl.repeat.set(RW / 4, RH / 4); fl.needsUpdate = true;
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(RW, RH), toon(0xffffff, { map: fl }));
   floor.rotation.x = -Math.PI / 2; g.add(floor); // room.floor is tinted by boss phases
@@ -2335,13 +2336,13 @@ const arrow = flatMesh(6, [0, 1, 2, 1, 3, 2, 0, 2, 4, 2, 5, 4]);
 const wallDist = (x, z, dx, dz) => Math.max(0, Math.min(dx ? ((dx > 0 ? RW / 2 : -RW / 2) - x) / dx : 99, dz ? ((dz > 0 ? RH / 2 : -RH / 2) - z) / dz : 99));
 const setVerts = (m, pts, y) => { const p = m.geometry.attributes.position; pts.forEach(([x, z], i) => p.setXYZ(i, x, y, z)); p.needsUpdate = true; };
 function drawFan(half, range, over) {
-  const base = Math.atan2(P.fz, P.fx), out = [], inn = [];
+  const base = Math.atan2(P.fz, P.fx), out = [], inn = [], edge = sight.fit ? 0.17 : 0.1; // thicker when the camera is far
   for (let i = 0; i <= FAN_N; i++) {
     const a = base - half + 2 * half * i / FAN_N, c = Math.cos(a), d = Math.sin(a), l = Math.min(over ? range : rayStop(P.x, P.z, c, d, range), wallDist(P.x, P.z, c, d));
-    out.push([P.x + c * l, P.z + d * l]); const li = Math.max(0, l - 0.1); inn.push([P.x + c * li, P.z + d * li]);
+    out.push([P.x + c * l, P.z + d * l]); const li = Math.max(0, l - edge); inn.push([P.x + c * li, P.z + d * li]);
   }
   setVerts(fanFill, [[P.x, P.z], ...out], 0.06);
-  const w = 0.1, s0 = [P.x - Math.sin(base - half) * w, P.z + Math.cos(base - half) * w], s1 = [P.x + Math.sin(base + half) * w, P.z - Math.cos(base + half) * w];
+  const w = edge, s0 = [P.x - Math.sin(base - half) * w, P.z + Math.cos(base - half) * w], s1 = [P.x + Math.sin(base + half) * w, P.z - Math.cos(base + half) * w];
   setVerts(fanEdge, [[P.x, P.z], s0, ...out.flatMap((o, i) => [o, inn[i]]), [P.x, P.z], s1], 0.07);
 }
 const spotPool = [], footPool = [], footGeo = new THREE.RingGeometry(0.76, 1, 36);
@@ -4844,7 +4845,7 @@ function frame(now) {
   for (const s of surfaces) s.draw();
   // camera
   const portrait = innerHeight > innerWidth;
-  const height = (portrait ? 19 : lowScreen() ? 15 : 13) + (room?.kind === 'boss' ? (portrait ? 4.5 : 4) : 0), back = portrait ? 12 : lowScreen() ? 8.6 : 7.5;
+  const height = sight.k * (portrait ? 16.5 : 13) + (sight.fit ? 0 : room?.kind === 'boss' ? 4 : 0), back = sight.k * (portrait ? 10.5 : 7.5);
   // Keep the hero left of centre in landscape, so the drawing pad doesn't cover them.
   const ahead = room?.kind === 'boss' ? 1.5 : 0;
   camTarget.set(P.x + (portrait ? 0 : 2.2), 0, P.z + (portrait ? 2 - ahead : -3.2 - ahead));
@@ -5065,16 +5066,41 @@ function update(dt) {
 // When an enemy near the hero gets behind the cards or under the edge, slide a bit further, but never while drawing.
 // On a low sideways screen the hero also moves a little to the left, away from the cards.
 let viewKey = '', viewY = 0, handBox = null;
+// On a phone the camera backs off until the part of the screen that no control covers shows as much of the room ahead of
+// the hero and behind as a computer does (measured at 1200x800: 9 units ahead and 3 behind, a bit more against a boss).
+// k = camera distance, line = where the hero's feet stand on the screen, fit = false on a computer.
+const sight = { k: 1, line: 0, fit: false, key: '' }, sightCam = new THREE.PerspectiveCamera();
+function fitSight(w, h) {
+  const up = h > w, boss = room?.kind === 'boss', key = `${w},${h},${boss},${handBox.top}`;
+  if (key === sight.key) return;
+  sight.key = key; sight.k = 1; sight.fit = up || lowScreen();
+  if (sight.fit) {
+    const ahead = boss ? 10 : 9, behind = (boss ? 3.5 : 3) + (up ? 0 : 0.5), top = 52, bottom = up ? handBox.top - 6 : h - 14;
+    const y = z => (-vtmp.set(0, 0, z).project(sightCam).y * 0.5 + 0.5) * h;
+    const look = k => {
+      const tx = up ? 0 : 2.2, tz = up ? 2 : -3.2;
+      sightCam.fov = camera.fov; sightCam.aspect = w / h; sightCam.near = 1; sightCam.far = 120; sightCam.updateProjectionMatrix();
+      sightCam.position.set(tx, k * (up ? 16.5 : 13), tz + k * (up ? 10.5 : 7.5)); sightCam.lookAt(tx, 0, tz); sightCam.updateMatrixWorld();
+      // Upright the width is short as well: the whole room (14 wide) should fit beside the hero.
+      return y(behind) - y(-ahead) <= bottom - top && (!up || vtmp.set(7.2, 0, 0).project(sightCam).x <= 1);
+    };
+    let lo = 1, hi = 2.2;
+    if (!look(lo)) { for (let i = 0; i < 14; i++) { const mid = (lo + hi) / 2; if (look(mid)) hi = mid; else lo = mid; } } else hi = lo;
+    sight.k = hi; look(hi); sight.line = bottom - (y(behind) - y(0.55));
+  }
+  const far = (sight.k - 1) * 15; scene.fog.near = 22 + far; scene.fog.far = 46 + far;
+}
 const lowScreen = () => innerHeight <= 430 && innerWidth > innerHeight;
 function placeView(dt) {
   const w = innerWidth, h = innerHeight, key = `${w},${h}`, fresh = key !== viewKey;
   viewKey = key;
   if (fresh || !handBox) { const r = $('handbox').getBoundingClientRect(); handBox = r.height ? r : null; }
   if (state === 'title') { camera.setViewOffset(w, h, 0, viewY = 0, w, h); return; }
+  if (handBox) fitSight(w, h);
   if (state === 'room' && handBox && !pad.cur) {
     camera.updateMatrixWorld();
     const y = (x, z) => (-vtmp.set(x, 0, z).project(camera).y * 0.5 + 0.5) * h + viewY; // as if nothing had been slid
-    const hero = y(P.x, P.z + 0.55) - Math.max(handBox.top - 34, h > w ? 0 : h * 0.6);
+    const hero = y(P.x, P.z + 0.55) - (sight.fit ? sight.line : Math.max(handBox.top - 34, h * 0.6));
     let foe = 0, top = Infinity;
     for (const e of enemies) {
       if (e.dead) continue;
