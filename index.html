@@ -391,8 +391,8 @@ button.found{width:100%}
 .icon{width:44px;height:44px}
 .stats{display:flex;flex-wrap:wrap;gap:8px 18px;font-weight:700;margin:8px 0 14px}
 .stats b{color:var(--gold)}
-#mapwrap{position:relative;flex:1;min-height:0;width:100%;margin:4px auto 0}
-#mapwrap svg{display:block;width:100%;height:100%;overflow:visible}
+#mapwrap{position:relative;flex:1;min-height:0;width:100%;margin:4px auto 0;overflow:hidden;-webkit-mask:linear-gradient(transparent,#000 14px calc(100% - 14px),transparent);mask:linear-gradient(transparent,#000 14px calc(100% - 14px),transparent)}
+#mapwrap svg{display:block;width:100%;max-width:520px;height:auto;margin:0 auto}
 .node{cursor:default}
 .node.can{cursor:pointer}
 .legend{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:14px;font-weight:700;opacity:.85;justify-content:center;margin-top:6px}
@@ -403,7 +403,7 @@ button.found{width:100%}
 .puzzle{width:min(80vw,300px);height:min(80vw,300px);border-radius:0;border:2px dashed var(--cyan);background:#1b0b0a;touch-action:none;display:block}
 .page a{color:#a32921}
 #cred{position:absolute;left:calc(14px + var(--safe-left));bottom:calc(4px + var(--safe-bottom));min-height:44px;padding:0 4px;border:0;background:none;color:inherit;font-size:15px;opacity:.75;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-/* Map: drawMap() fills #mapwrap, nothing scrolls */
+/* Map: only #mapwrap scrolls */
 .wrap:has(>.mapscr){height:100%}
 .mapscr{height:100%;display:flex;flex-direction:column}
 .mapside,.legend{flex:none}.maphead h2{margin:0}
@@ -465,7 +465,7 @@ button.relic{border:0;padding:3px}
   .rwside .card .k{font-size:12px}.rwside .card .t{font-size:17px}.rwside .card .d{font-size:14px;line-height:1.2}
   /* map: the map scrolls on the left, everything else stays on the right */
   .mapscr{display:grid;grid-template:"map side" auto "map legend" 1fr/minmax(0,1fr) minmax(0,min(300px,40%));gap:6px 14px;height:calc(100vh - 16px - var(--safe-top) - var(--safe-bottom))}
-  #mapwrap{grid-area:map;margin:0}
+  #mapwrap{grid-area:map;margin:0}#mapwrap svg{max-width:470px}
   .mapside{grid-area:side}.legend{grid-area:legend;align-content:start;justify-content:start;font-size:13.5px;gap:2px 10px;margin:0!important}.legend svg{width:19px;height:19px}
   .maphead .row{right:calc(128px + var(--safe-right));bottom:calc(8px + var(--safe-bottom))}
   button.bossline::after{display:none}button.bossline:not(.open) small{display:block}
