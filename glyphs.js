@@ -321,11 +321,11 @@ function recipeDrawing(base, marks) {
   let out = [BASE_SHAPES[base][0][0]];
   for (const m of marks) {
     const [k, arg] = m.split(':');
-    if (k === 'curl') out.push(circle(1.12, 1.02, 0.1));
+    if (k === 'curl') out.push(circle(1.2, 1.1, 0.19)); // bigger would read as a second shape
     if (k === 'underline') out.push([[0.05, 1.18], [0.95, 1.18]]);
     if (k === 'check') out.push([[0.86, 0.98], [0.98, 1.12], [1.22, 0.8]]);
     if (k === 'tail') out.push([[1.02, 0.5], [1.45, 0.5]]);
-    if (k === 'dot') { const [x, y] = marks.includes('ring') ? [1.22, -0.22] : [1.12, 0.06]; out.push([[x, y], [x + 0.005, y + 0.005]]); } // outside the ring, which would hide it
+    if (k === 'dot') { const [x, y] = marks.includes('ring') ? [1.32, -0.32] : base === 'square' ? [1.3, 0.1] : [1.12, 0.06]; out.push([[x, y], [x + 0.005, y + 0.005]]); } // outside the ring, which would hide it, and off the square's corner
     if (k === 'cross') out.push([[0.98, -0.18], [1.22, 0.06]], [[1.22, -0.18], [0.98, 0.06]]);
     if (k === 'ring') out.push(circle(0.5, 0.5, 0.78));
     if (k === 'through') out.push([[-0.2, 0.62], [1.2, 0.62]]);
