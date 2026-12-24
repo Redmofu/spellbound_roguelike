@@ -2405,7 +2405,7 @@ function openPeek(c) {
 function closePeek() { if (!peek) return; peek = null; peekSlow = 1; $('peek').classList.add('hidden'); $('peek').innerHTML = ''; }
 {
   let holdT = null, holdId = null, sx = 0, sy = 0;
-  const zones = [$('padzone'), $('joyzone')]; // on an upright phone the hand reaches over both
+  const zones = [$('padzone'), $('joyzone'), $('hand')]; // sideways the hand lies over the pad, upright it stands on its own
   for (const zone of zones) zone.addEventListener('pointerdown', e => {
     if (state !== 'room' || !hand) return;
     const tiles = [...$('hand').querySelectorAll('.hc')];
@@ -2590,10 +2590,6 @@ function mpGems() {
 }
 function hud() {
   if (!run) return;
-  $('hpbar').querySelector('i').style.transform = `scaleX(${run.hp / run.maxHp})`;
-  const blk = P.ward > 0 ? P.block : 0, sh = $('hpbar').querySelector('s'), bw = Math.min(1, blk / run.maxHp);
-  sh.style.width = `${bw * 100}%`; sh.style.left = `${Math.max(0, Math.min(run.hp / run.maxHp, 1 - bw)) * 100}%`;
-  $('hpbar').querySelector('b').textContent = `HP ${Math.ceil(run.hp)} / ${run.maxHp}${blk > 0 ? `  +${Math.ceil(blk)} block (${Math.max(0, P.ward).toFixed(1)}s)` : ''}`;
   mpGems();
   superHud();
   $('gold').textContent = `${run.gold} gold`;
@@ -2607,7 +2603,6 @@ function hud() {
     pe.classList.remove('hidden'); pe.querySelector('i').style.transform = `scaleX(${1 - (nowT - lastCast.t) / PRIME_WINDOW})`;
   } else pe.classList.add('hidden');
   const cp = $('chargepill'); if (cp) { if (P.charge > 0) { cp.textContent = `Charge ${P.charge}`; cp.classList.remove('hidden'); } else cp.classList.add('hidden'); }
-  const bl = $('blockpill'); if (P.ward > 0 && P.block > 0) { bl.textContent = `Block ${Math.ceil(P.block)}`; bl.classList.remove('hidden'); } else bl.classList.add('hidden');
 }
 function drawGlyph(cv, name, guides = true, ink = null) {
   const g = cv.getContext('2d'), w = cv.width, h = cv.height, pad = w * 0.14, s = w - pad * 2;
@@ -2634,7 +2629,7 @@ let tut = 0;
 function tutorialStep(ev) {
   if (!run.tutorial) return;
   if (tut === 0 && ev === 'move') { tut = 1; tip('Swipe on the right side to slash. Hits give you MP.'); }
-  else if (tut === 1 && ev === 'slash') { tut = 2; tip('Draw the shape on one of your cards (bottom right). You turn to the marked enemy; your aim locks when you start drawing.'); }
+  else if (tut === 1 && ev === 'slash') { tut = 2; tip('Draw the shape on one of your cards. You turn to the marked enemy; your aim locks when you start drawing.'); }
   else if (tut === 2 && ev === 'cast') { tut = 3; tip('Nice! The cards button at the top shows your deck.'); setTimeout(() => { if (tut === 3) tip(''); }, 4500); }
 }
 function relicIcon(r, size = 32) {
@@ -2648,7 +2643,7 @@ let state = 'title', paused = false;
 const scr = $('screen');
 function show(html, clear = false) { scr.innerHTML = `<div class="wrap">${html}</div>`; scr.classList.remove('hidden'); scr.classList.toggle('clear', clear); scr.scrollTop = 0; kwTip(null); deckButton(); }
 function hideScreen() { scr.classList.add('hidden'); scr.innerHTML = ''; kwTip(null); deckButton(); }
-function controls(on) { for (const id of ['hud', 'joyzone', 'padzone', 'hand', 'potions']) $(id).classList.toggle('hidden', !on); if (on) { pad.resize(); } }
+function controls(on) { for (const id of ['hud', 'joyzone', 'padzone', 'handbox', 'potions']) $(id).classList.toggle('hidden', !on); if (on) { pad.resize(); } }
 function on(sel, fn) { scr.querySelectorAll(sel).forEach(el => el.addEventListener('click', e => { initAudio(); fn(el, e); })); }
 
 function titleScreen() {
@@ -2656,19 +2651,24 @@ function titleScreen() {
   show(`<h1 class="logo">Spellbound</h1>
     <p class="lead">Draw magic with your fingertip. Fight through the dungeon, build your spell deck, and defeat the boss that rules it.</p>
     <div class="row"><button class="btn gold" id="start">Start a run</button><button class="btn ghost" id="how">How to play</button></div>
-    <p class="credits">Characters and effects are made in code with <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> (MIT). Glyph recognition uses the $P point-cloud recognizer (Vatavu, Anthony and Wobbrock, 2012). Font: Metal Mania by Open Window (OFL).</p>`, true);
+    <button id="cred">Credits</button>`, true);
   on('#start', () => elementPicker(els => { const first = !localStorage.getItem('spellbound.played'); newRun(els); run.tutorial = first; try { localStorage.setItem('spellbound.played', '1'); } catch { } tut = 0; openMap(); }));
   on('#how', howTo);
+  on('#cred', credits);
+}
+function credits() {
+  const lines = `Characters and effects are made in code with <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> (MIT).|Glyph recognition uses the $P point-cloud recognizer (Vatavu, Anthony and Wobbrock, 2012).|Font: Metal Mania by Open Window (OFL).`.split('|');
+  show(`${page('Credits', lines[0], lines.slice(1).map(l => `<p>${l}</p>`).join(''))}<button class="btn gold" id="back">Back</button>`);
+  on('#back', titleScreen);
 }
 // Pick 2 of the 5 elements before a run.
 function elementPicker(after) {
   state = 'screen'; controls(false);
   const sel = [];
   const render = () => {
-    show(`${page('Choose two elements', 'Your cards come from these two. Every deck also gets 4 Magic Bolts and 2 Guards.')}
+    show(`${page('Choose two elements', 'Your cards come from these two, plus 4 Magic Bolts and 2 Guards.')}
       <div class="deal">${ELEM_IDS.map((id, i) => { const E = ELEMS[id], on = sel.includes(id); return itemCard({ i, face: id, title: E.name, kind: on ? 'Chosen' : 'Element', desc: `${E.theme}.`, color: E.color, glyph: E.starter[0], on }); }).join('')}</div>
-      ${sel.length === 2 ? `<p>Fusion cards for this pair: ${Object.values(ECARDS).filter(c => c.pair === pairKey(sel)).map(c => c.name).join(', ')}.</p>` : ''}
-      <div class="row"><button class="btn gold" id="go" ${sel.length === 2 ? '' : 'disabled'}>${sel.length === 2 ? 'Start the run' : `Pick ${2 - sel.length} more`}</button><button class="btn ghost" id="rnd">Random pair</button></div>`);
+      <div class="row">${sel.length === 2 ? `<p class="fuse">Fusion cards for this pair: ${Object.values(ECARDS).filter(c => c.pair === pairKey(sel)).map(c => c.name).join(', ')}.</p>` : ''}<button class="btn gold" id="go" ${sel.length === 2 ? '' : 'disabled'}>${sel.length === 2 ? 'Start the run' : `Pick ${2 - sel.length} more`}</button><button class="btn ghost" id="rnd">Random pair</button></div>`);
     paintCards(scr);
     on('.deal .spellc', el => { const id = ELEM_IDS[+el.dataset.i], i = sel.indexOf(id); if (i >= 0) sel.splice(i, 1); else { if (sel.length >= 2) sel.shift(); sel.push(id); } render(); });
     on('#rnd', () => { sel.length = 0; sel.push(...shuffle([...ELEM_IDS]).slice(0, 2)); render(); });
@@ -2729,14 +2729,14 @@ function openMap() {
       <path d="${nodeShape(n.type, r)}" fill="${vis ? '#f2a59c' : NODE_COL[n.type]}" stroke="#332929" stroke-width="3" opacity="${ok || vis ? 1 : 0.55}"/>
       <g transform="scale(${n.type === 'boss' ? 1.4 : 1})">${nodeIcon(n.type)}</g></g>`;
   }).join('');
-  show(`<div class="row" style="justify-content:space-between"><h2>Act 1: The Dungeon</h2>
+  show(`<div class="mapscr"><div class="mapside"><div class="row maphead"><h2>Act 1: The Dungeon</h2>
      <div class="row"><button class="btn ghost" id="book">Spellbook</button></div></div>
     ${bossLine()}
     <div class="stats"><span>HP <b>${run.hp}/${run.maxHp}</b></span><span>MP <b>${wholeMp()}/${run.maxMp}</b></span><span>Gold <b>${run.gold}</b></span><span>Deck <b>${run.deck.length} cards</b></span></div>
     ${run.relics.length ? `<div class="relics">${run.relics.map(id => { const r = relicById(id); return `<span class="relic" title="${esc(r.desc)}">${relicIcon(r, 24)}${esc(r.name)}</span>`; }).join('')}</div>` : ''}
-    <p>${run.node ? 'Pick your next room.' : 'Pick a starting room. Plan your path to the boss.'}</p>
+    <p>${run.node ? 'Pick your next room.' : 'Pick a starting room. Plan your path to the boss.'}</p></div>
     <div id="mapwrap"><svg viewBox="0 0 ${W} ${H}">${lines}${circles}</svg></div>
-    <div class="legend">${Object.keys(NODE_COL).map(t => `<span><svg viewBox="-24 -24 48 48" aria-hidden="true"><path d="${nodeShape(t, 17)}" fill="${NODE_COL[t]}"/>${nodeIcon(t)}</svg>${NODE_NAME[t]}</span>`).join('')}</div>`);
+    <div class="legend">${Object.keys(NODE_COL).map(t => `<span><svg viewBox="-24 -24 48 48" aria-hidden="true"><path d="${nodeShape(t, 17)}" fill="${NODE_COL[t]}"/>${nodeIcon(t)}</svg>${NODE_NAME[t]}</span>`).join('')}</div></div>`);
   const go = el => enterNode(el.dataset.id);
   scr.querySelectorAll('.node.can').forEach(el => { el.addEventListener('click', () => { initAudio(); go(el); }); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') go(el); }); });
   on('#book', spellbook);
@@ -3084,11 +3084,11 @@ function rewardScreen(kind, gold) {
   if (kind === 'elite') { const r = freeRelics()[0]; if (r) { addRelic(r.id); relics.push(r); } }
   if (room?.mimicBonus) { const r = freeRelics()[0]; if (r) { addRelic(r.id); relics.push(r); } }
   const potion = Math.random() < (kind === 'elite' ? 0.6 : 0.4) ? randomPotion() : null;
-  show(`<h2>${kind === 'elite' ? 'Elite defeated!' : 'Victory!'}</h2><p>You found <b style="color:var(--gold)">${gold} gold</b>.</p>
+  show(`<div class="rw"><div class="rwside"><h2>${kind === 'elite' ? 'Elite defeated!' : 'Victory!'}</h2><p>You found <b style="color:var(--gold)">${gold} gold</b>.</p>
     ${relics.map(r => `<button class="card found" data-kw="${kwKeys(r.desc, 'relic').join(' ')}">${lootRow(relicIcon(r, 44), 'Relic', r.name, r.desc)}</button>`).join('')}
     ${potion ? `<button class="card found" data-kw="${kwKeys(POTIONS[potion].desc, 'potion').join(' ')}">${lootRow(potionBottle(potion), 'Potion', POTIONS[potion].name, POTIONS[potion].desc)}</button>` : ''}
-    <p>Pick a card for your deck.</p>
-    <div class="deal">${opts.map((o, i) => shopCard(optionCard(o, i))).join('')}</div><button class="btn ghost" id="skip">Skip</button>`, true);
+    <p>Pick a card for your deck.</p></div>
+    <div class="deal">${opts.map((o, i) => shopCard(optionCard(o, i))).join('')}</div><button class="btn ghost" id="skip">Skip</button></div>`, true);
   paintCards(scr);
   const loot = [...relics.map(relicItem), ...(potion ? [potionItem(potion)] : [])];
   scr.querySelectorAll('.found').forEach((el, i) => el.addEventListener('click', () => zoomCard(loot[i])));
@@ -3111,10 +3111,10 @@ function merchant() {
   for (const id of [...new Set([randomPotion(), randomPotion(), randomPotion()])]) stock.push({ ...potionItem(id), potion: id, price: POTIONS[id].price + randi(-5, 5) });
   const removal = { title: 'Remove a card', desc: 'Your best cards come up more often.', price: 75, remove: true };
   stock.push(removal);
-  const shelf = (name, want) => { const cards = stock.map((o, i) => !want(o) ? '' : o.sold ? '<div class="spellc gone"><span class="in">Sold</span></div>' : shopCard(optionCard(o, i))).join(''); return cards && `<h3 class="shelf">${name}</h3><div class="deal">${cards}</div>`; };
+  const shelf = (name, want) => { const cards = stock.map((o, i) => !want(o) ? '' : o.sold ? '<div class="spellc gone"><span class="in">Sold</span></div>' : shopCard(optionCard(o, i))).join(''); return cards && `<section><h3 class="shelf">${name}</h3><div class="deal">${cards}</div></section>`; };
   const render = () => {
     show(`<h2>Merchant</h2><p>You have <b style="color:var(--gold)">${run.gold} gold</b> and ${run.hp}/${run.maxHp} HP.</p>
-     ${shelf('Cards', o => o.learn)}${shelf('Relics', o => o.face === 'relic')}${shelf('Runes and auto-combos', o => o.face === 'rune' || o.face === 'combo')}${shelf('Potions', o => o.potion)}
+     <div class="shelves">${shelf('Cards', o => o.learn)}${shelf('Relics', o => o.face === 'relic')}${shelf('Runes and auto-combos', o => o.face === 'rune' || o.face === 'combo')}${shelf('Potions', o => o.potion)}</div>
      <button class="card found svc" data-i="${stock.indexOf(removal)}" ${removal.sold || optionCard(removal).cant ? 'disabled' : ''}>${lootRow(`<span class="flame">${ico('flame')}</span>`, removal.sold ? 'Sold' : `Service · ${removal.price}g`, removal.title, removal.desc)}</button>
      <div class="row"><button class="btn gold" id="leave">Leave</button><button class="btn ghost" id="book">Spellbook</button></div>`);
     paintCards(scr);
@@ -3691,8 +3691,40 @@ function weakChip(e) {
   }
   b.weak.style.setProperty('--t', String(clamp(e.glyphT / 6, 0, 1)));
 }
+// The hero wears the same heart, and a shield with the Block that is left.
+const SHIELD = 'M20 3L36 8v12c0 8-7 13-16 17C11 33 4 28 4 20V8z';
+let heroB = null;
+function makeHeroBadge() {
+  const el = document.createElement('div');
+  el.className = 'badge hero';
+  el.innerHTML = `<span class="blk hidden"><svg viewBox="0 0 40 40"><path d="${SHIELD}"/></svg><b></b></span><span class="hp"><svg viewBox="0 0 40 40"><clipPath id="hchero"><path d="${HEART}"/></clipPath><path class="empty" d="${HEART}"/><g clip-path="url(#hchero)"><rect width="40" height="40"/></g><path class="edge" d="${HEART}"/></svg><b></b></span>`;
+  $('nums').appendChild(el);
+  heroB = { el, blk: el.querySelector('.blk'), heart: el.querySelector('.hp'), fill: el.querySelector('rect'), hp: null, max: 0, block: 0 };
+}
+function updateHeroBadge(w, h) {
+  if (!run || state !== 'room') { heroB?.el.classList.add('hidden'); $('hurt').classList.remove('low'); return; }
+  if (!heroB?.el.isConnected) makeHeroBadge();
+  const b = heroB, hp = Math.ceil(run.hp), block = P.ward > 0 ? Math.ceil(P.block) : 0;
+  b.el.classList.remove('hidden');
+  if (b.hp !== hp || b.max !== run.maxHp) {
+    const was = b.hp; b.hp = hp; b.max = run.maxHp;
+    b.heart.querySelector('b').textContent = hp;
+    b.fill.style.transform = `translateY(${4 + 31 * (1 - clamp(run.hp / run.maxHp, 0, 1))}px)`;
+    const low = hp <= run.maxHp * 0.3;
+    b.el.classList.toggle('low', low); $('hurt').classList.toggle('low', low);
+    if (was !== null && hp < was) popBadge(b.heart, 2.1, 480);
+    else if (was !== null && hp > was) popBadge(b.heart, 1.4, 320);
+  }
+  if (b.block !== block) {
+    b.blk.classList.toggle('hidden', !block); b.blk.querySelector('b').textContent = block;
+    popBadge(b.blk, 1.5, 320); b.block = block;
+  }
+  vtmp.set(P.x, 0, P.z + 0.55).project(camera);
+  b.el.style.transform = `translate(${(vtmp.x * 0.5 + 0.5) * w}px,${(-vtmp.y * 0.5 + 0.5) * h}px) translate(-50%,-20%)`;
+}
 function updateBadges() {
   const w = innerWidth, h = innerHeight;
+  updateHeroBadge(w, h);
   for (const e of enemies) {
     if (e.dead) continue;
     if (!e.badge) makeBadge(e);
@@ -3708,10 +3740,10 @@ function updateBadges() {
     b.el.style.zIndex = Math.round((1 - vtmp.y) * 500); // nearer enemies' badges on top
   }
 }
-function badgeHit(e) {
-  const b = e.badge; if (!b) return;
-  b.heart.getAnimations().forEach(a => a.cancel());
-  b.heart.animate([{ transform: 'scale(1.55) rotate(-8deg)', filter: 'brightness(2.2)' }, { transform: 'scale(.88) rotate(5deg)', filter: 'none', offset: 0.45 }, { transform: 'none' }], { duration: 320, easing: 'ease-out' });
+function badgeHit(e) { if (e.badge) popBadge(e.badge.heart, 1.55, 320); }
+function popBadge(el, size, duration) {
+  el.getAnimations().forEach(a => a instanceof CSSAnimation || a.cancel());
+  el.animate([{ transform: `scale(${size}) rotate(-8deg)`, filter: 'brightness(2.2)' }, { transform: 'scale(.88) rotate(5deg)', filter: 'none', offset: 0.45 }, { transform: 'none' }], { duration, easing: 'ease-out' });
 }
 // The last heart pops where the enemy stood.
 function removeBadge(e) {
@@ -4701,7 +4733,7 @@ function frame(now) {
   for (const s of surfaces) s.draw();
   // camera
   const portrait = innerHeight > innerWidth;
-  const height = (portrait ? 16.5 : 13) + (room?.kind === 'boss' ? (portrait ? 4 : 2) : 0), back = portrait ? 10.5 : 7.5;
+  const height = (portrait ? 19 : 13) + (room?.kind === 'boss' ? (portrait ? 4.5 : 3) : 0), back = portrait ? 12 : 7.5;
   // Keep the hero left of centre in landscape, so the drawing pad doesn't cover them.
   const ahead = room?.kind === 'boss' ? 1.5 : 0;
   camTarget.set(P.x + (portrait ? 0 : 2.2), 0, P.z + (portrait ? 2 - ahead : -3.2 - ahead));
@@ -4710,6 +4742,7 @@ function frame(now) {
   camera.position.lerp(camPos, state === 'title' ? 1 : Math.min(1, dt * 8));
   if (shakeT > 0) { shakeT -= dt; camera.position.x += rand(-1, 1) * shakeA; camera.position.y += rand(-1, 1) * shakeA * 0.5; if (shakeT <= 0) shakeA = 0; }
   camera.lookAt(camTarget);
+  placeView();
   renderer.render(scene, camera);
 }
 function idle(dt) {
@@ -4916,12 +4949,22 @@ function update(dt) {
   hud();
 }
 
+// Slide the picture so the hero stands in the part of the screen that no control covers:
+// up on an upright screen (cards, stick and pad are below), left on a low sideways one (potions).
+let viewKey = '';
+function placeView() {
+  const w = innerWidth, h = innerHeight, on = state !== 'title', boss = room?.kind === 'boss', low = h <= 430 && w > h, key = `${w},${h},${on},${boss}`;
+  if (key === viewKey) return;
+  viewKey = key;
+  camera.setViewOffset(w, h, on && low ? w * 0.05 : 0, !on ? 0 : h > w ? h * (boss ? 0.15 : 0.1) : low ? h * (boss ? 0.05 : 0.03) : 0, w, h);
+}
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h;
   camera.fov = h > w ? 52 : 42;
   camera.updateProjectionMatrix();
   pMat.uniforms.uScale.value = (h * dpr) / (2 * Math.tan(camera.fov * Math.PI / 360));
+  viewKey = '';
   for (const s of surfaces) s.resize();
   drawFrost();
   $('rot').classList.toggle('hidden', !(h > w && state === 'room'));
