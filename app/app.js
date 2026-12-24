@@ -43,6 +43,9 @@
     addEventListener('touchend', wake, { passive: true, capture: true });
   }
 
+  // --- A Chrome tab on iPhone (see app.css); the home screen app is not affected
+  if (/CriOS\//.test(navigator.userAgent) && !navigator.standalone) document.documentElement.classList.add('chrome-ios');
+
   // --- Turning the phone: iOS can report the old size first ----------------
   const settle = () => { for (const t of [100, 400, 900]) setTimeout(() => dispatchEvent(new Event('resize')), t); };
   addEventListener('orientationchange', settle);

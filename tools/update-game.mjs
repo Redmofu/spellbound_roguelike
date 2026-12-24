@@ -37,6 +37,9 @@ swap('font link', /<link href="https:\/\/fonts\.googleapis\.com\/css2\?family=Me
 <script src="app/app.js"></script>`);
 swap('three.js address', /https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/build\/three\.module(\.min)?\.js/, './app/vendor/three.module.min.js');
 
+// app/app.css sets these from env(), and corrects them for browsers that report them wrongly.
+html = html.replace(/env\(safe-area-inset-(top|right|bottom|left)(?:,[^()]*)?\)/g, 'var(--safe-$1)');
+
 // This site is public and must not depend on other servers.
 const outside = html.match(/(?:src|href)="https?:[^"]*"|"https?:[^"]*\.m?js"/g);
 if (outside) stop(`index.html still loads from elsewhere: ${outside.join(', ')}`);
