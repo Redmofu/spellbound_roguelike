@@ -30,9 +30,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 .btn::before,.btn::after,.ib::before,.ib::after,.potb::before,.potb::after{content:'';position:absolute;inset:0;z-index:-1;clip-path:var(--cut);background:var(--rim)}
 .btn::after,.ib::after,.potb::after{inset:2px;background:var(--face)}
 
+/* Notch and home bar. resize() in game.js sets the side ones to 0 where the browser has already moved the page clear of the notch */
+:root{--safe-top:env(safe-area-inset-top);--safe-right:env(safe-area-inset-right);--safe-bottom:env(safe-area-inset-bottom);--safe-left:env(safe-area-inset-left)}
 /* HUD */
 #hud{position:absolute;left:0;right:0;top:0;padding:calc(8px + var(--safe-top)) calc(10px + var(--safe-right)) 0 calc(10px + var(--safe-left));display:flex;gap:10px;align-items:flex-start;pointer-events:none;z-index:5}
-#bars{display:grid;gap:5px;width:min(42vw,260px)}
+#bars{display:grid;gap:5px;width:150px}
 .bar{--tip:8px;position:relative;height:18px;background:#1b0b0a;clip-path:var(--tips);overflow:hidden}
 .bar i{position:absolute;inset:0;transform-origin:left;transition:transform .15s}
 /* MP stands right on top of the hand, next to the costs. The space at the right belongs to the "Next" label. */
@@ -50,12 +52,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 .bar b{position:absolute;inset:0;font-size:13px;line-height:19px;text-align:center;font-weight:800;text-shadow:0 1px 2px #000}
 #meta{display:flex;gap:10px;font-weight:800;font-size:16px;text-shadow:0 1px 3px #000;margin-top:2px}
 #meta span:first-child{color:var(--gold)}
-#hudbtns{margin-left:auto;display:flex;gap:8px;pointer-events:auto}
+#hudbtns{margin-left:auto;display:flex;gap:0;pointer-events:auto}
 .ib{width:44px;height:44px;border-radius:0;border:0;background:none;--cut:var(--blade);--rim:#a32921;--face:#2a1412;display:grid;place-items:center;padding:0}
 .ib svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:square;stroke-linejoin:miter}
 #chargepill{color:#d9fffa}
 #practice{position:fixed;inset:0;z-index:30;background:rgba(19,5,5,.82);display:grid;place-items:center;padding:10px}
-#practice .pcard{width:min(640px,96vw);max-height:96vh;overflow:auto;border:2px solid var(--edge);border-radius:0;padding:12px;display:grid;gap:8px}
+#practice .pcard{width:min(640px,96vw);max-height:96vh;overflow:hidden;border:2px solid var(--edge);border-radius:0;padding:12px;display:grid;gap:8px}
 #practice .phead{display:grid;gap:2px}#practice .phead b{font-size:20px}#practice .phead span{font-size:15px;opacity:.85}
 #practice .pmain{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:center}
 #practice .ppad{position:relative;width:min(56vh,300px,80vw);aspect-ratio:1;border-radius:0;border:1.5px solid rgba(255,179,170,.35);background:#1b0b0a;touch-action:none}
@@ -66,10 +68,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 #practice .pmsg{font-size:16px;margin:0}#practice .pstat{font-size:14px;opacity:.75;margin:0}
 #practice .psig{background:#1b0b0a;border-radius:0}
 #practice .btn{color:#fff3ee}#practice .btn.ghost{--face:#70312d}
-/* Potions sit outside the drawing pad, so a stroke never lands on one: between the two thumbs on a sideways screen, above the stick on an upright one */
-#potions{position:absolute;left:45%;bottom:calc(12px + var(--safe-bottom));transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:5;pointer-events:none}
-.potb{width:min(42px,6vw);height:min(42px,6vw);border:0;background:none;--cut:var(--hex);--rim:var(--c,#70312d);--face:#2a1412;display:grid;place-items:center;font-size:21px;line-height:1;color:var(--c);padding:0;pointer-events:auto;cursor:pointer;touch-action:none}
-.potb.empty{opacity:.35;pointer-events:none}
+/* Potions sit outside the drawing pad, so a stroke never lands on one, and away from the hero: at the top beside the gold on a sideways screen, under the stick on an upright one */
+#potions{position:absolute;left:calc(170px + var(--safe-left));top:calc(6px + var(--safe-top));display:flex;gap:5px;z-index:5;pointer-events:none}
+.potb{width:42px;height:42px;border:0;background:none;--cut:var(--hex);--rim:var(--c,#70312d);--face:#2a1412;display:grid;place-items:center;font-size:21px;line-height:1;color:var(--c);padding:0;pointer-events:auto;cursor:pointer;touch-action:none}
 #prime{margin-top:5px;max-width:min(46vw,320px);background:rgba(34,17,16,.75);border:1.5px solid var(--gold);border-radius:0;padding:3px 8px 5px;font-size:12.5px;font-weight:700;line-height:1.3;position:relative;overflow:hidden}
 #prime b{color:var(--gold);display:block;font-size:13.5px}
 #prime i{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--gold);transform-origin:left}
@@ -113,14 +114,21 @@ button{font:inherit;color:inherit;cursor:pointer}
 #joyzone,#padzone{position:absolute;bottom:0;z-index:4;touch-action:none}
 #joyzone{left:0;width:42%;top:30%}
 #padzone{right:var(--safe-right);bottom:var(--safe-bottom);width:calc(52% - var(--safe-right));top:60px}
-#padzone{border-radius:0;background:radial-gradient(circle at 50% 55%,rgba(255,179,170,.10),rgba(40,23,22,.28) 70%);border-left:1.5px solid rgba(255,179,170,.25);border-top:1.5px solid rgba(255,179,170,.25)}
+/* A calm fight screen: the hints and the full pad outline are for the tutorial. Later only a corner marks the pad; it lights up while you draw */
+#padzone::before,#padzone::after{content:'';position:absolute;pointer-events:none;transition:opacity .2s}
+#padzone::before{inset:0;border:solid rgba(255,179,170,.3);border-width:1.5px 0 0 1.5px;opacity:0}
+#padzone::after{left:0;top:0;width:18px;height:18px;border:solid #ffb3aa;border-width:2px 0 0 2px;opacity:.4}
+#padzone.on::before,.teach #padzone::before{opacity:1}
+#app:not(.teach) .zhint{display:none}
+#joy{opacity:.55;transition:opacity .2s}#joy.held,.teach #joy{opacity:1}
+#hudbtns .ib{--rim:#70312d}#hudbtns .ib::before{inset:4px}#hudbtns .ib::after{inset:5.500px}#hudbtns .ib svg{width:20px;height:20px;opacity:.85}
 #pad{position:absolute;inset:0;width:100%;height:100%}
 .zhint{position:absolute;left:0;right:0;bottom:calc(14px + var(--safe-bottom));text-align:center;font-size:13px;font-weight:700;opacity:.55;pointer-events:none;text-shadow:0 1px 2px #000}
 #joy{position:absolute;width:128px;height:128px;margin:-64px 0 0 -64px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128' fill='%23160a09' fill-opacity='.45' stroke='%23f3e2d3' stroke-opacity='.55' stroke-width='2'%3E%3Cpath d='M64 3L78 38 106 22 90 50 125 64 90 78 106 106 78 90 64 125 50 90 22 106 38 78 3 64 38 50 22 22 50 38Z'/%3E%3C/svg%3E");pointer-events:none;left:calc(110px + var(--safe-left));bottom:calc(60px + var(--safe-bottom));top:auto}
 #knob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;clip-path:polygon(50% 0,82% 18%,100% 50%,82% 82%,50% 100%,18% 82%,0 50%,18% 18%);background:conic-gradient(#d60d00 0 12.5%,#a32921 0 25%,#70312d 0 37.5%,#4a1a17 0 50%,#70312d 0 62.5%,#a32921 0 75%,#f2a59c 0 87.5%,#ff5b47 0)}
 #padzone .zhint{top:10px;bottom:auto}
 /* Hand of 4 spell cards + next card. The whole card has the element's colour (--c), a fusion card a second one (--c2) */
-#handbox{position:absolute;left:48%;right:calc(8px + var(--safe-right));bottom:calc(6px + var(--safe-bottom));z-index:5;display:flex;flex-direction:column;gap:7px;pointer-events:none}
+#handbox{position:absolute;left:48%;right:calc(8px + var(--safe-right));bottom:calc(6px + var(--safe-bottom));z-index:7;display:flex;flex-direction:column;gap:7px;pointer-events:none}
 #hand{display:flex;gap:6px;align-items:flex-end;justify-content:center;pointer-events:none}
 .hc{position:relative;flex:0 1 68px;aspect-ratio:5/7;filter:drop-shadow(0 2px 2px rgba(0,0,0,.6));transition:opacity .15s,filter .15s}
 .hc>i,.hc>u,.hc>.nx{position:absolute}.hc .slot{position:absolute;inset:0}
@@ -142,11 +150,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 .hc.cool{filter:grayscale(1) brightness(.5)}.hc.cool i{filter:brightness(2)}
 .hc.empty{border:2px dashed rgba(243,226,211,.3)}
 .hc.next{flex:0 1 46px;margin-left:4px}
+/* A card drawn on top of the four: framed in white, with the casts it stays for */
+.hc.extra .slot{filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 5px rgba(255,255,255,.7))}.hc.extra .nx{color:#fff}
+.hc.ghost{position:fixed;z-index:8;pointer-events:none;flex:none;max-width:none;transition:none}
+.hc,.hc.ghost{transform-origin:0 0}.hc.ghost{transform-origin:50% 50%}
 .hc.next .name{display:none}.hc.next .spellc .art{height:70%}
-.hc.next .nx{left:0;right:0;bottom:100%;margin-bottom:5px;text-align:center;font-size:12px;line-height:1;text-shadow:0 1px 2px #000}
-.hc.enter{animation:cardin .5s ease-out}
-/* a new card slides in and flashes, so you notice what just arrived */
-@keyframes cardin{0%{transform:translateY(45%) scale(.85);opacity:0}45%{transform:none;opacity:1;filter:brightness(1.7)}}
+.hc.next .nx,.hc.extra .nx{left:-8px;right:-8px;white-space:nowrap;bottom:100%;margin-bottom:5px;text-align:center;font-size:12px;line-height:1;text-shadow:0 1px 2px #000}
 #peek{position:absolute;left:6px;right:6px;bottom:var(--handh,138px);z-index:6;display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none}
 #peek .card{max-width:260px;width:100%;border:2px solid var(--gold);box-shadow:0 8px 30px rgba(0,0,0,.6)}
 #peek canvas{width:56px;height:56px;float:right;margin:0 0 0 8px;border-radius:0}
@@ -191,11 +200,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 /* Tutorial tip: kept at the top so it never covers the move stick, drawing pad or cards.
    Landscape: in the gap between the HP/MP bars and the top-right buttons. Portrait: under the HUD, over the room. */
 #tip{position:absolute;z-index:8;border:1.5px solid var(--cyan);border-radius:0;padding:7px 12px;font-weight:700;font-size:15px;line-height:1.3;pointer-events:none;text-align:center;
-  top:calc(8px + var(--safe-top));left:calc(var(--safe-left) + min(42vw,260px) + 26px);right:calc(var(--safe-right) + 168px)}
+  top:calc(8px + var(--safe-top));left:calc(var(--safe-left) + 338px);right:calc(var(--safe-right) + 122px)}
 @media (orientation:portrait){#tip{top:calc(118px + var(--safe-top));left:12px;right:12px;margin:0 auto;max-width:420px}}
 
 /* Screens */
-#screen{position:absolute;inset:0;z-index:10;background:radial-gradient(ellipse at 50% 0%,rgba(112,31,22,.75),rgba(27,11,10,.95));overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:calc(14px + var(--safe-top)) calc(14px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(14px + var(--safe-left))}
+#screen{position:absolute;inset:0;z-index:10;background:radial-gradient(ellipse at 50% 0%,rgba(112,31,22,.75),rgba(27,11,10,.95));overflow:hidden;padding:calc(14px + var(--safe-top)) calc(14px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(14px + var(--safe-left))}
 #screen.clear{background:linear-gradient(rgba(27,11,10,.2),rgba(27,11,10,.75))}
 .wrap{max-width:860px;margin:0 auto}
 h1{font-size:clamp(40px,9vw,64px);line-height:1.05;margin:0;font-weight:800;background:linear-gradient(#fff,#ffd9d3 45%,#f2a59c);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 #392625)}
@@ -287,10 +296,25 @@ button.spellc:focus-visible{outline:3px solid var(--cyan);outline-offset:5px}
 /* Same corner on every screen */
 #deckbtn{position:absolute;z-index:11;right:calc(12px + var(--safe-right));bottom:calc(12px + var(--safe-bottom));min-height:46px;padding:8px 16px;--face:var(--paper);--rim:#a32921;color:var(--dark)}
 #deckbtn svg{width:22px;height:22px;stroke:#a32921;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#screen .wrap{padding-bottom:56px}
-#deck{position:fixed;inset:0;z-index:15;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;background:#332929;padding:calc(12px + var(--safe-top)) calc(14px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(14px + var(--safe-left))}
-.deckhead{position:sticky;top:-12px;z-index:2;justify-content:space-between;padding:6px 0;background:#332929}
-#zoom{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:16px;background:rgba(19,5,5,.86);overflow:auto}
+/* Heading and buttons stay, .body scrolls (frameMenu() in game.js) */
+.framed,#deck .wrap{height:100%;display:flex;flex-direction:column}
+.head,.foot,.deckhead{flex:none}.foot{padding-top:10px}.foot>.row{max-width:100%}
+#deckbtn:not(.hidden)~#screen .foot{max-width:calc(100% - 126px)}
+#deckbtn:not(.hidden)~#screen .framed:not(:has(>.foot)){padding-bottom:58px}
+/* room at the sides for the corners of the cards, which reach over their box */
+.body{flex:0 1 auto;min-height:0;overflow:hidden;margin:0 -10px;padding:4px 10px 8px}
+#screen,#deck,#zoom,#practice .pcard{touch-action:none}
+#pgup,#pgdn{position:fixed;z-index:16;width:76px;height:44px;border:0;background:none;padding:0;transform:translate(-50%,-6px)}#pgdn{transform:translate(-50%,-100%)}
+#pgup::before,#pgdn::before{content:'';position:absolute;inset:11px 8px;background:#d60d00;clip-path:polygon(0 0,50% 45%,100% 0,100% 40%,50% 100%,0 40%);filter:drop-shadow(0 0 2px #000)}
+#pgup::before{transform:scaleY(-1)}
+#pgup,#pgdn{filter:drop-shadow(0 0 1px #fff3ee) drop-shadow(0 2px 3px #000)}
+.body>.deal:first-child{margin-top:6px}
+.head>.page:last-child{margin-bottom:4px}
+.rw{min-height:100%;display:flex;flex-direction:column;align-items:flex-start}.rw .deal{width:100%}.wrap:has(>.rw){height:100%}
+.rw #skip{position:sticky;bottom:0;z-index:2;margin-top:auto}
+#deck{position:fixed;inset:0;z-index:15;overflow:hidden;background:#332929;padding:calc(12px + var(--safe-top)) calc(14px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(14px + var(--safe-left))}
+.deckhead{justify-content:space-between;padding:0 0 6px}
+#zoom{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:16px;background:rgba(19,5,5,.86);overflow:hidden}
 #zoom .zin{display:grid;gap:18px;justify-items:center;width:100%}
 #zoom .spellc{width:min(300px,82vw,max(190px,calc((100vh - 130px - var(--kw,0)*52px)*5/7)))}
 #zoom .zside{display:grid;gap:10px;max-width:320px}
@@ -333,6 +357,14 @@ button.spellc:focus-visible{outline:3px solid var(--cyan);outline-offset:5px}
 .s-rune .art{top:11%;height:31%;left:24%;right:24%;clip-path:var(--hex)}.s-rune .name{top:43%}.s-rune .tline{top:53%}.s-rune .txt{top:60%;height:33%}
 .s-combo .name{top:11%}.s-combo .art{top:22%;height:25%;left:14%;right:14%}.s-combo .tline{top:49%}.s-combo .txt{top:56%;height:32%;left:12%;right:12%}
 .deal .s-combo .txt{left:11%;right:11%}
+/* The shelves stand side by side, so the shop needs as little scrolling as possible */
+.shelves{display:flex;flex-wrap:wrap;gap:0 11px}.shelves .deal{display:flex}
+@media (max-width:699px){.shelves .deal>.spellc{width:calc((100vw - 28px - 22px)/3)}
+  .deal .item:not(.shaped) .txt{font-size:10.6cqw;left:8%;right:8%}}
+@media (min-width:700px) and (min-height:431px){.wrap{max-width:1040px}.deal:not(.rw *){grid-template-columns:repeat(5,minmax(0,1fr))}
+  .shelves .deal>.spellc{width:calc((min(100vw - 28px,1040px) - 72px)/5)}.shelves{gap:0 18px}.shelf{margin-top:4px}
+  .shelves .deal{margin-bottom:14px}
+  .rw .deal{max-width:max(520px,calc((100vh - 460px)*15/7))}}
 .shelf{margin:14px 0 0;font-size:20px;font-weight:800;line-height:1.1}
 .shelf+.deal{margin-top:10px}
 .flame{font-size:30px;line-height:1}
@@ -359,29 +391,41 @@ button.found{width:100%}
 .icon{width:44px;height:44px}
 .stats{display:flex;flex-wrap:wrap;gap:8px 18px;font-weight:700;margin:8px 0 14px}
 .stats b{color:var(--gold)}
-#mapwrap{position:relative;margin:8px auto 0;max-width:520px}
-#mapwrap svg{display:block;width:100%;height:auto}
+#mapwrap{position:relative;flex:1;min-height:0;width:100%;margin:4px auto 0}
+#mapwrap svg{display:block;width:100%;height:100%;overflow:visible}
 .node{cursor:default}
 .node.can{cursor:pointer}
-.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:15px;font-weight:700;opacity:.85;justify-content:center;margin-top:6px}
+.legend{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:14px;font-weight:700;opacity:.85;justify-content:center;margin-top:6px}
 .legend span{display:inline-flex;align-items:center;gap:5px}
-.legend svg{width:26px;height:26px}
+.legend svg{width:22px;height:22px}
 .relics{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .relic{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 4px;border-radius:0;font-size:15px;font-weight:700}
 .puzzle{width:min(80vw,300px);height:min(80vw,300px);border-radius:0;border:2px dashed var(--cyan);background:#1b0b0a;touch-action:none;display:block}
 .page a{color:#a32921}
 #cred{position:absolute;left:calc(14px + var(--safe-left));bottom:calc(4px + var(--safe-bottom));min-height:44px;padding:0 4px;border:0;background:none;color:inherit;font-size:15px;opacity:.75;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-.maphead{justify-content:space-between}
-.fuse{flex:0 0 100%;margin:0}
+/* Map: drawMap() fills #mapwrap, nothing scrolls */
+.wrap:has(>.mapscr){height:100%}
+.mapscr{height:100%;display:flex;flex-direction:column}
+.mapside,.legend{flex:none}.maphead h2{margin:0}
+.maphead .row{position:absolute;z-index:1;right:calc(136px + var(--safe-right));bottom:calc(12px + var(--safe-bottom))}
+.mapside .stats{margin:6px 0 2px}.mapside p{margin:2px 0}
+.mapscr .legend{margin:6px 0 58px}
+button.bossline{width:100%;font-weight:inherit;border-radius:0;cursor:pointer;position:relative}
+button.bossline::after{content:'';flex:none;margin-left:auto;width:14px;height:9px;background:#a32921;clip-path:polygon(0 0,50% 45%,100% 0,50% 100%)}
+button.bossline.open::after{transform:scaleY(-1)}button.bossline:not(.open) small{display:none}
+button.relic{border:0;padding:3px}
+.fuse{flex:0 0 100%;max-width:none;margin:0}
 /* Old fight tips must not show behind menus or an enlarged hand card */
 #app:has(#screen:not(.hidden)) #tip,#app:has(#peek:not(.hidden)) #tip{display:none}
+#app:has(#peek:not(.hidden)) :is(#hudbtns,#bossbar){visibility:hidden}
 #app:has(#peek:not(.hidden)) #nums,#app:has(#screen:not(.hidden)) #nums{visibility:hidden}
 #rot{position:absolute;top:calc(60px + var(--safe-top));left:50%;transform:translateX(-50%);z-index:9;border-radius:0;padding:6px 12px;font-size:15px;font-weight:700;pointer-events:none;opacity:.9}
+#tip:not(.hidden)~#rot{display:none}
 /* Upright: the hand and its MP stand above the stick and the pad, so no thumb covers a cost; potions lie under the stick */
 @media (orientation:portrait){#app{--split:60%}
   #joyzone,#padzone{top:var(--split)}#joyzone{width:44%}#padzone{width:calc(56% - var(--safe-right))}
   #joy{left:calc(22vw);bottom:calc(min(94px,40vh - 148px) + var(--safe-bottom))}#joyzone .zhint{bottom:auto;top:10px}
-  .potb{width:min(42px,12vw);height:min(42px,12vw)}#potions{gap:min(8px,1.6vw);left:22%;bottom:calc(16px + var(--safe-bottom));flex-direction:row}
+  .potb{width:min(42px,12vw);height:min(42px,12vw)}#potions{gap:min(8px,1.6vw);top:auto;left:22%;transform:translateX(-50%);bottom:calc(16px + var(--safe-bottom));flex-direction:row}
   #handbox{left:10px;right:8px;bottom:calc(100% - var(--split) + 8px)}#mpgems{align-self:start}
   #hand{gap:7px;pointer-events:auto;touch-action:none}.hc{flex:1 1 0;max-width:84px}
   #peek{left:auto;right:10px;width:min(300px,86vw);bottom:calc(100% + min(27vw,118px) + 40px)}#peek .card{max-width:none}
@@ -392,44 +436,42 @@ button.found{width:100%}
    One-line headings, cards sized to the height so a whole row fits, buttons always in view. ---- */
 @media (max-height:430px) and (orientation:landscape){
   #screen{padding:calc(8px + var(--safe-top)) calc(10px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(10px + var(--safe-left))}
-  .wrap{max-width:none}#screen .wrap{padding-bottom:0}
+  .wrap{max-width:none}.foot{padding-top:6px}#deckbtn:not(.hidden)~#screen .framed:not(:has(>.foot)){padding-bottom:0}
   h2{font-size:23px;margin:0}
   .btn{min-height:40px;padding:6px 20px;font-size:16px}
   #deckbtn{min-height:40px;padding:6px 14px;right:calc(10px + var(--safe-right));bottom:calc(8px + var(--safe-bottom))}
-  .wrap>h2,.wrap>h2+p,.page>h2,.page>p{display:inline;margin:0 12px 0 0;font-size:15.5px;line-height:1.2}
-  .wrap>h2,.page>h2{font-size:23px}
-  .wrap>.page{padding:3px 12px 5px;margin:0 0 8px}.page>.row{margin-top:6px}
+  .head>h2,.head>h2+p,.page>h2,.page>p{display:inline;margin:0 12px 0 0;font-size:15.5px;line-height:1.2}
+  .head>h2,.page>h2{font-size:23px}
+  .head>.page{padding:3px 12px 5px;margin:0 0 8px}.page>.row{margin-top:6px}
   /* cards: --cap is the width that fits the height; --five fits five in a row */
   .deal{--off:108px;--cap:calc((100vh - var(--off) - var(--safe-top) - var(--safe-bottom))*5/7);--row:calc(100vw - 36px - var(--safe-left) - var(--safe-right));
     display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:8px 0}
   .deal>.spellc{flex:none;width:min(var(--cap),(var(--row) - 40px)/5)}
   .deal:not(:has(>:nth-child(5)))>.spellc{width:min(var(--cap),(var(--row) - 30px)/4)}
-  .deal:has(.price){--off:128px;gap:20px 10px;margin-bottom:18px}
-  .wrap>.row:last-child,.wrap>.btn:last-child{position:sticky;bottom:0;z-index:2;width:max-content;max-width:calc(100% - 120px)}
+  .deal:has(.price){--off:142px;gap:20px 10px;margin-bottom:18px}
   .fuse{order:1;flex:1 1 0;max-width:400px;font-size:15px;line-height:1.15;text-shadow:0 1px 3px #000}
   .deal .item .txt{font-size:10.6cqw}.deal .item:not(.shaped) .txt{left:9%;right:9%}
-  @media (max-width:700px){.wrap>h2+p,.page>p{font-size:14px}}
-  .page:has(.card)+.deal{--off:172px}.page+.deal:last-child:not(:has(>:nth-child(4))){--off:80px}
-  /* shop: the shelves stand side by side */
-  .shelves{display:flex;flex-wrap:wrap;justify-content:center;gap:0 10px}
+  @media (max-width:700px){.head>h2+p,.page>p{font-size:14px}}
+  .head:has(.card)+.body>.deal{--off:172px}.head+.body:last-child>.deal:not(:has(>:nth-child(4))){--off:80px}
   .shelves .deal{--off:150px;margin-top:4px}.shelves .deal>.spellc{width:min(var(--cap),(var(--row) - 40px)/5)!important}
-  .shelf{margin:4px 0 0;font-size:17px}
+  .shelves{justify-content:center;gap:0 10px}.shelf{margin:4px 0 0;font-size:17px}
   /* reward: heading and loot on the left, the three cards on the right */
-  .rw{display:grid;grid-template:"side deal" 1fr "skip deal" auto/minmax(0,1fr) auto;gap:6px 14px;min-height:calc(100vh - 16px - var(--safe-top) - var(--safe-bottom))}
-  .rwside{grid-area:side}.rw #skip{grid-area:skip;justify-self:start}
+  .rw{display:grid;align-items:stretch;grid-template:"side deal" 1fr "skip deal" auto/minmax(0,1fr) auto;gap:6px 14px;min-height:calc(100vh - 16px - var(--safe-top) - var(--safe-bottom))}
+  .rwside{grid-area:side}.rw #skip{grid-area:skip;justify-self:start;margin:0}
   .rw .deal{grid-area:deal;--off:66px;--third:calc((var(--row) - 234px)/3);flex-wrap:nowrap;align-self:start;margin:4px 0 0}
   .rw .deal>.spellc{width:min(var(--cap),var(--third))!important}
   .rwside p{margin:4px 0 8px}.rwside p:last-child{display:none}
   #screen.clear .rwside .card.found{float:none;width:100%;margin:0 0 6px;padding:5px 8px;gap:0 8px}
   .rwside .card .k{font-size:12px}.rwside .card .t{font-size:17px}.rwside .card .d{font-size:14px;line-height:1.2}
   /* map: the map scrolls on the left, everything else stays on the right */
-  .mapscr{display:grid;grid-template:"map side" auto "map legend" 1fr/minmax(0,1fr) minmax(0,310px);gap:6px 14px;height:calc(100vh - 16px - var(--safe-top) - var(--safe-bottom))}
-  #mapwrap{grid-area:map;margin:0;max-width:none;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}#mapwrap svg{max-width:470px;margin:0 auto}
-  .mapside{grid-area:side}.legend{grid-area:legend;align-content:start;justify-content:start;font-size:13.5px;gap:2px 10px;margin:0}.legend svg{width:19px;height:19px}
-  .maphead .row{position:absolute;z-index:1;right:calc(128px + var(--safe-right));bottom:calc(8px + var(--safe-bottom))}
+  .mapscr{display:grid;grid-template:"map side" auto "map legend" 1fr/minmax(0,1fr) minmax(0,min(300px,40%));gap:6px 14px;height:calc(100vh - 16px - var(--safe-top) - var(--safe-bottom))}
+  #mapwrap{grid-area:map;margin:0}
+  .mapside{grid-area:side}.legend{grid-area:legend;align-content:start;justify-content:start;font-size:13.5px;gap:2px 10px;margin:0!important}.legend svg{width:19px;height:19px}
+  .maphead .row{right:calc(128px + var(--safe-right));bottom:calc(8px + var(--safe-bottom))}
+  button.bossline::after{display:none}button.bossline:not(.open) small{display:block}
   .mapside .bossline{margin:4px 0;padding:4px 8px}.bossline svg{width:30px;height:30px}.bossline small{font-size:13px;line-height:1.2}
   .mapside .stats{margin:4px 0;gap:2px 14px;font-size:15px}.mapside p{margin:2px 0;font-size:15px}
-  .relics{margin:3px 0;gap:4px}.relic{font-size:0;gap:0;padding:2px}
+  .relics{margin:3px 0;gap:4px}
   /* drawing sheets: the pad on the left at full height, words and buttons beside it */
   #practice{padding:6px}
   #practice .pcard{grid-template:"pad head" auto "pad side" 1fr "pad row" auto/auto minmax(0,1fr);gap:8px 16px;width:min(700px,100%);max-height:none;padding:8px 12px 8px 8px}
@@ -442,12 +484,13 @@ button.found{width:100%}
   h1.logo{font-size:min(27vh,104px)}
   /* fight: the drawing pad starts right under the buttons; the boss bar uses the gap between the bars and the buttons */
   #padzone{top:calc(58px + var(--safe-top))}
+  .hc{flex-basis:63px}.hc.next{flex-basis:42px}#joy{width:108px;height:108px;margin:-54px 0 0 -54px;background-size:100%}#knob{width:46px;height:46px;margin:-23px}#meta{font-size:14px;opacity:.85}
   #handbox{gap:5px}#mpgems{height:20px}#mpgems b{font-size:20px}
-  #bossbar{transform:none;top:calc(6px + var(--safe-top));width:auto;left:calc(var(--safe-left) + min(42vw,260px) + 26px);right:calc(var(--safe-right) + 192px)}
-  #peek{bottom:auto;top:-52px}#app:has(#peek:not(.hidden)) :is(#hudbtns,#bossbar){visibility:hidden}
+  #bossbar{transform:none;top:calc(6px + var(--safe-top));width:auto;left:calc(var(--safe-left) + 338px);right:calc(var(--safe-right) + 122px)}
+  #peek{bottom:auto;top:-52px}
   #bossbar:not(.hidden)~#tip{top:calc(64px + var(--safe-top))}
 }
-@media (prefers-reduced-motion:reduce){.bar i,#banner,#padmsg,.hc{transition:none}.hc.enter{animation:none}}
+@media (prefers-reduced-motion:reduce){.bar i,#banner,#padmsg,.hc{transition:none}}
 </style>
 </head>
 <body>
@@ -465,7 +508,6 @@ button.found{width:100%}
     </div>
     <div id="hudbtns">
       <button class="ib" id="deckhud" aria-label="Your deck"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="11" height="15" rx="2"/><path d="M6 6.5L4.6 7a1.6 1.6 0 0 0-1 2l3.6 10.6a1.6 1.6 0 0 0 2 1L13 19.4"/></svg></button>
-      <button class="ib" id="sndbtn" aria-label="Sound on or off"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="sndwave" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></button>
       <button class="ib" id="menubtn" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
     </div>
   </div>
@@ -476,7 +518,7 @@ button.found{width:100%}
   <div id="nums"></div>
   <div id="banner"></div>
   <button class="btn hidden" id="deckbtn"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="11" height="15" rx="2"/><path d="M6 6.5L4.6 7a1.6 1.6 0 0 0-1 2l3.6 10.6a1.6 1.6 0 0 0 2 1L13 19.4"/></svg>Deck <b></b></button>
-  <div id="deck" class="hidden"></div><div id="kwtip" class="hidden"></div><div id="zoom" class="hidden"></div><div id="practice" class="hidden"></div><div id="tip" class="hidden"></div>
+  <div id="deck" class="hidden"></div><button id="pgup" class="hidden" aria-label="Page up"></button><button id="pgdn" class="hidden" aria-label="Page down"></button><div id="kwtip" class="hidden"></div><div id="zoom" class="hidden"></div><div id="practice" class="hidden"></div><div id="tip" class="hidden"></div>
   <div id="rot" class="hidden">Turn your phone sideways for more room</div>
   <div id="screen"><div class="wrap"><h1 class="logo">Spellbound</h1><p class="lead">Loading the magic…</p></div></div>
 </div>

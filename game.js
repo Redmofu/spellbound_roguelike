@@ -508,9 +508,9 @@ let potionKey = '';
 function potionUi() {
   const box = $('potions'); if (!box) return;
   const list = run?.potions || [], key = list.join(',');
-  if (key === potionKey && box.children.length) return;
+  if (key === potionKey) return;
   potionKey = key;
-  box.innerHTML = Array.from({ length: POTION_SLOTS }, (_, i) => list[i] ? `<button class="potb" data-i="${i}" style="--c:${POTIONS[list[i]].color}" aria-label="${esc(POTIONS[list[i]].name)}">${ico(POTIONS[list[i]].icon)}</button>` : '<span class="potb empty"></span>').join('');
+  box.innerHTML = list.map((id, i) => id ? `<button class="potb" data-i="${i}" style="--c:${POTIONS[list[i]].color}" aria-label="${esc(POTIONS[list[i]].name)}">${ico(POTIONS[list[i]].icon)}</button>` : '').join('');
   // A potion is drunk when a tap on it ends, never by a drag, and not while a spell is being drawn.
   box.querySelectorAll('button.potb').forEach(b => {
     let tap = null;
@@ -1767,6 +1767,7 @@ const jz = $('joyzone'), joyEl = $('joy'), knob = $('knob');
 jz.addEventListener('pointerdown', e => {
   if (joy.id !== null) return;
   initAudio();
+  joyEl.classList.add('held');
   joy.id = e.pointerId; jz.setPointerCapture(e.pointerId);
   const r = jz.getBoundingClientRect();
   joy.ox = e.clientX; joy.oy = e.clientY;
@@ -1779,7 +1780,7 @@ jz.addEventListener('pointermove', e => {
   joy.x = dx / m; joy.y = dy / m;
   knob.style.transform = `translate(${dx}px,${dy}px)`;
 });
-const joyEnd = e => { if (e.pointerId !== joy.id) return; joy.id = null; joy.x = joy.y = 0; knob.style.transform = ''; };
+const joyEnd = e => { if (e.pointerId !== joy.id) return; joy.id = null; joyEl.classList.remove('held'); joy.x = joy.y = 0; knob.style.transform = ''; };
 jz.addEventListener('pointerup', joyEnd); jz.addEventListener('pointercancel', joyEnd);
 
 class DrawSurface {
@@ -2027,7 +2028,7 @@ function supportEffect(name, s, grade) {
     setTimeout(() => {
       if (!hand) return;
       for (let i = 0; i < hand.slots.length; i++) { const c = hand.slots[i]; if (c && c.name !== 'hex' && hand.queue.length) { hand.queue.push({ ...c, cool: 0 }); hand.slots[i] = hand.queue.shift(); } }
-      hand.ver++;
+      hand.swept = true; hand.ver++;
     }, 0);
     if (s.mp) gainMp(s.mp);
   }
@@ -2465,7 +2466,7 @@ function refillHand() {
   hand.ver++;
 }
 function playCard(i, burn = false) {
-  const c = hand.slots[i];
+  const c = hand.slots[i]; hand.cast = c.id;
   // only hexes already sitting in the hand count this cast
   const expired = hand.slots.map((h, j) => j !== i && h && h.name === 'hex' && --h.hex <= 0);
   if (burn) { hand.slots[i] = hand.queue.shift() || null; num(P.x, 3, P.z, `${SPELLS[c.name].name} burned`, '#ff9875'); }
@@ -2532,16 +2533,51 @@ function cardFace(el, c) {
   if (!c) return;
   if (hex) drawHex(el.querySelector('.gl')); else drawGlyph(el.querySelector('.gl'), c.name, false, INK);
   fitCards(el);
-  el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter');
 }
 let handVer = -1;
 // Rebuilds changed tiles when the hand changes; dims cards you can't afford each frame.
+// ---- Seeing the cards move: where each card was before a change, and how it gets to its new place ----
+const handBoxes = () => [...$('hand').querySelectorAll('.hc')].filter(t => t.dataset.id && !t.classList.contains('hidden')).map(t => ({ id: t.dataset.id, q: t.getBoundingClientRect(), el: t }));
+function ghostOf(t) {
+  const g = t.cloneNode(true), from = t.querySelectorAll('canvas');
+  g.querySelectorAll('canvas').forEach((c, i) => { if (from[i].width) c.getContext('2d').drawImage(from[i], 0, 0); });
+  g.querySelectorAll('.nx, u, i').forEach(x => x.remove());
+  g.className = 'hc ghost';
+  return g;
+}
+// The cast card flies to the hero. A swept or returned card goes back to the deck, at the right. New cards come from there one by one.
+function moveCards(before) {
+  const now = handBoxes(); if (!now.length || !now[0].q.width || calm.matches) return;
+  const deck = now.at(-1).q, shown = new Set(now.map(c => c.id)), swept = hand.swept; hand.swept = false;
+  let gone = 0, dealt = 0;
+  for (const b of before) {
+    if (shown.has(b.id) || !b.q.width) continue;
+    const g = b.ghost; g.style.cssText = `left:${b.q.left}px;top:${b.q.top}px;width:${b.q.width}px;height:${b.q.height}px`;
+    $('app').append(g);
+    let to, time = 300, delay = 0;
+    if (b.id === `${hand.cast}`) {
+      vtmp.set(P.x, 0.8, P.z).project(camera);
+      to = `translate(${(vtmp.x * 0.5 + 0.5) * innerWidth - b.q.left - b.q.width / 2}px,${(-vtmp.y * 0.5 + 0.5) * innerHeight - b.q.top - b.q.height / 2}px) scale(.15) rotate(-20deg)`;
+    } else { to = `translate(${innerWidth - b.q.left}px,${deck.top - b.q.top}px) scale(.7) rotate(14deg)`; time = 420; delay = swept ? gone++ * 45 : 0; }
+    g.animate([{ transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.55 }, { transform: to, opacity: 0 }], { duration: time, delay, easing: 'cubic-bezier(.5,0,.9,.6)', fill: 'both' }).onfinish = () => g.remove();
+  }
+  hand.cast = null;
+  now.forEach((c, i) => {
+    const was = before.find(b => b.id === c.id), next = i === now.length - 1, q = c.q;
+    if (was && Math.abs(was.q.left - q.left) < 2 && Math.abs(was.q.width - q.width) < 2) return;
+    const from = was ? was.q : { left: innerWidth, top: deck.top, width: deck.width }, fresh = !was || (!next && was.next);
+    const delay = was ? 0 : (swept ? 200 : 60) + dealt++ * 70;
+    c.el.animate([{ transform: `translate(${from.left - q.left}px,${from.top - q.top}px) scale(${from.width / q.width})`, filter: 'brightness(1)' }, { transform: 'none', filter: fresh ? 'brightness(1.8)' : 'brightness(1)', offset: 0.7 }, { transform: 'none', filter: 'brightness(1)' }], { duration: 340, delay, easing: 'ease-out', fill: 'backwards' });
+  });
+}
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
 function handUi() {
   const box = $('hand');
   if (!hand || !run) { box.innerHTML = ''; handVer = -1; return; }
-  const NS = hand.slots.length;
+  const NS = hand.slots.length, moved = handVer !== hand.ver && state === 'room';
+  const before = moved ? handBoxes().map((b, i, all) => ({ ...b, next: i === all.length - 1, ghost: ghostOf(b.el) })) : null;
   if (box.children.length !== NS + 1) {
-    box.innerHTML = Array.from({ length: NS }, (_, i) => `<div class="hc" data-slot="${i}"><div class="slot"></div><i></i><u></u></div>`).join('') + '<div class="hc next"><div class="slot"></div><i></i><u></u><span class="nx">Next</span></div>';
+    box.innerHTML = Array.from({ length: NS }, (_, i) => `<div class="hc${i >= HAND ? ' extra' : ''}" data-slot="${i}"><div class="slot"></div><i></i><u></u>${i >= HAND ? '<span class="nx"></span>' : ''}</div>`).join('') + '<div class="hc next"><div class="slot"></div><i></i><u></u><span class="nx">Next</span></div>';
     handVer = -1;
   }
   const tiles = box.querySelectorAll('.hc');
@@ -2551,6 +2587,8 @@ function handUi() {
     const nx = hand.queue[0] || null, nt = tiles[NS];
     if (nt.dataset.id !== String(nx ? nx.id : '')) cardFace(nt, nx);
     nt.classList.toggle('hidden', !nx);
+    const ex = box.querySelector('.extra .nx'); if (ex) ex.textContent = hand.quick > 1 ? `${hand.quick} casts` : 'Last cast';
+    if (moved) moveCards(before);
   }
   // Primes: cards the last spell would change glow gold and name the combo.
   const nowT = performance.now() / 1000, primer = lastCast && nowT - lastCast.t < PRIME_WINDOW ? lastCast.name : null;
@@ -2590,6 +2628,7 @@ function mpGems() {
 }
 function hud() {
   if (!run) return;
+  $('app').classList.toggle('teach', !!run.tutorial);
   mpGems();
   superHud();
   $('gold').textContent = `${run.gold} gold`;
@@ -2641,8 +2680,69 @@ function relicIcon(r, size = 32) {
 // =====================================================================
 let state = 'title', paused = false;
 const scr = $('screen');
-function show(html, clear = false) { scr.innerHTML = `<div class="wrap">${html}</div>`; scr.classList.remove('hidden'); scr.classList.toggle('clear', clear); scr.scrollTop = 0; kwTip(null); deckButton(); }
-function hideScreen() { scr.classList.add('hidden'); scr.innerHTML = ''; kwTip(null); deckButton(); }
+// Every menu is a frame: the heading and the buttons stay, only what is between them scrolls.
+// The title, the map and the reward screen bring their own layout.
+let frameTitle = '';
+// Long lists move like a game board: they follow the finger (or mouse) and stop when it lifts, with no momentum, bounce or
+// scroll bar. Arrows show that there is more and turn a page.
+{
+  const boxes = '.body, #screen, #zoom, #practice .pcard', room = el => el.scrollHeight - el.clientHeight;
+  const mover = t => { for (let el = t.closest?.(boxes); el; el = el.parentElement?.closest(boxes)) if (room(el) > 3) return el; return null; };
+  let drag = null, moved = false;
+  addEventListener('pointerdown', e => {
+    moved = false; drag = null;
+    if (e.button || e.target.closest?.('.ppad, .puzzle')) return;
+    const el = mover(e.target); if (el) drag = { el, id: e.pointerId, y: e.clientY, top: el.scrollTop };
+  }, true);
+  addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = e.clientY - drag.y;
+    if (!moved && Math.abs(d) > 8) { moved = true; drag.y += Math.sign(d) * 8; }
+    if (moved) drag.el.scrollTop = drag.top - (e.clientY - drag.y);
+  }, true);
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { drag = null; }, true);
+  // The click that ends a drag must not pick a card.
+  addEventListener('click', e => { if (moved && e.detail) { e.stopPropagation(); e.preventDefault(); } moved = false; }, true);
+  addEventListener('wheel', e => { const el = mover(e.target); if (el) el.scrollTop += e.deltaY * (e.deltaMode ? 30 : 1); }, { passive: true });
+  const up = $('pgup'), down = $('pgdn');
+  const page = dir => {
+    const el = $('deck').classList.contains('hidden') ? scr.querySelector('.body') : $('deck').querySelector('.body'); if (!el) return;
+    const base = el.getBoundingClientRect().top - el.scrollTop, h = el.clientHeight, at = el.scrollTop;
+    const rows = [...el.querySelectorAll('.spellc, .page, .card')].map(c => { const q = c.getBoundingClientRect(); return [q.top - base, q.bottom - base]; });
+    // down: the first row that is cut off comes to the top; up: the same, one page back
+    let to = dir > 0 ? rows.find(q => q[1] > at + h + 2)?.[0] : rows.find(q => q[0] >= at - h)?.[0];
+    if (to === undefined || (to - 24 - at) * dir < 30) to = at + dir * h * 0.8 + 24;
+    to -= 24; const t0 = performance.now();
+    const go = t => { const k = clamp((t - t0) / 180, 0, 1); el.scrollTop = at + (to - at) * k * (2 - k); if (k < 1) requestAnimationFrame(go); };
+    requestAnimationFrame(go);
+  };
+  up.addEventListener('click', () => page(-1)); down.addEventListener('click', () => page(1));
+  setInterval(() => {
+    const el = $('deck').classList.contains('hidden') ? (scr.classList.contains('hidden') ? null : scr.querySelector('.body')) : $('deck').querySelector('.body');
+    const more = el ? room(el) : 0;
+    up.classList.toggle('hidden', !(more > 3 && el.scrollTop > 3)); down.classList.toggle('hidden', !(more > 3 && el.scrollTop < more - 3));
+    // on a low screen the arrows stand between the buttons, clear of the cards
+    if (more > 3) { const q = el.getBoundingClientRect(), low = lowScreen(), x = `${q.left + q.width * (low ? 0.66 : 0.5)}px`; up.style.left = down.style.left = x; up.style.top = `${low ? q.bottom + 8 : q.top}px`; down.style.top = `${low ? q.bottom + 46 : q.bottom}px`; up.style.marginLeft = low ? '-34px' : ''; down.style.marginLeft = low ? '34px' : ''; }
+  }, 120);
+}
+function frameMenu(wrap) {
+  if (wrap.querySelector(':scope > .logo, :scope > .mapscr, :scope > .rw')) { frameTitle = ''; return; }
+  const kids = [...wrap.children], box = (name, list) => { const d = document.createElement('div'); d.className = name; d.append(...list); return d; };
+  let a = 0, z = kids.length;
+  while (a < z && kids[a].matches('h1, h2, p, .page')) a++;
+  while (z > a && kids[z - 1].matches('.row, .btn')) z--;
+  wrap.classList.add('framed');
+  wrap.append(...[['head', kids.slice(0, a)], ['body', kids.slice(a, z)], ['foot', kids.slice(z)]].filter(x => x[1].length).map(x => box(...x)));
+}
+function show(html, clear = false) {
+  const at = scr.querySelector('.body')?.scrollTop || 0, was = frameTitle;
+  scr.innerHTML = `<div class="wrap">${html}</div>`;
+  frameMenu(scr.firstChild);
+  const body = scr.querySelector('.body'); frameTitle = body ? scr.querySelector('.head')?.querySelector('h2')?.textContent || '' : '';
+  if (body && was && was === frameTitle) body.scrollTop = at; // the same screen again, after buying something
+  scr.classList.remove('hidden'); scr.classList.toggle('clear', clear); scr.scrollTop = 0; kwTip(null); deckButton();
+}
+function hideScreen() { frameTitle = ''; scr.classList.add('hidden'); scr.innerHTML = ''; kwTip(null); deckButton(); }
 function controls(on) { for (const id of ['hud', 'joyzone', 'padzone', 'handbox', 'potions']) $(id).classList.toggle('hidden', !on); if (on) { pad.resize(); } }
 function on(sel, fn) { scr.querySelectorAll(sel).forEach(el => el.addEventListener('click', e => { initAudio(); fn(el, e); })); }
 
@@ -2708,13 +2808,15 @@ const nodeIcon = t => t === 'boss' ? '<path d="M-12 7L-14-9-6-2 0-12 6-2 14-9 12
 const starPts = (n, r, q) => Array.from({ length: n * 2 }, (_, i) => { const a = i * Math.PI / n - Math.PI / 2, d = i % 2 ? r * q : r; return `${(Math.cos(a) * d).toFixed(1)} ${(Math.sin(a) * d).toFixed(1)}`; }).join('L');
 const nodeShape = (t, r) => `M${t === 'boss' ? starPts(8, r * 1.3, 0.74) : t === 'elite' ? starPts(6, r * 1.32, 0.72) : t === 'fight' ? starPts(2, r * 1.3, 0.92) : starPts(3, r * 1.18, 0.98)}Z`;
 const nodePulse = (t, r) => `<path d="${nodeShape(t, r + 5)}" fill="none" stroke="#fff" stroke-width="2.5" opacity=".9"><animateTransform attributeName="transform" type="scale" values="1;1.2;1" dur="1.4s" repeatCount="indefinite"/></path>`;
-function openMap() {
-  state = 'map'; controls(false); clearRoom(); tip('');
-  $('bossbar').classList.add('hidden');
-  snap();
+// The whole act always fits the space it gets: the path runs up on an upright screen and to the right on a wide one.
+function drawMap(w, h) {
   const nodes = run.map.nodes, can = reachable();
-  const W = 400, rowH = 78, H = (ROWS + 1) * rowH + 64;
-  const pos = n => [40 + (n.col + 0.5) * ((W - 80) / COLS) + n.jx, H - 40 - n.row * rowH + n.jy + (n.type === 'boss' ? 10 : 0)];
+  const flat = w > h, scale = flat ? clamp(h / 300, 0.95, 1.4) : clamp(Math.min(w / 380, h / 540), 0.8, 1.25), W = w / scale, H = h / scale;
+  const first = 34, last = flat ? 40 : 66, step = ((flat ? W : H) - first - last) / ROWS, cross = flat ? H : Math.min(W, 460), squeeze = Math.min(1, step / 78);
+  const pos = n => {
+    const along = first + n.row * step + (n.type === 'boss' ? 0 : -n.jy * squeeze), across = (flat ? H : W) / 2 + ((n.col + 0.5) / COLS - 0.5) * (cross - 24) + n.jx * (flat ? 0.6 : 1);
+    return flat ? [along, across] : [across, H - along];
+  };
   let lines = '';
   for (const n of nodes) for (const id of n.next) {
     const m = nodeById(id), [x1, y1] = pos(n), [x2, y2] = pos(m);
@@ -2723,24 +2825,32 @@ function openMap() {
   }
   const circles = nodes.map(n => {
     const [x, y] = pos(n), ok = can.includes(n.id), vis = run.map.visited.includes(n.id), r = n.type === 'boss' ? 26 : 17;
-    if (n.type === 'boss') return bossNode(n, x, y, ok, vis, r);
+    if (n.type === 'boss') return bossNode(n, x, y, ok, vis, r, flat);
     return `<g class="node ${ok ? 'can' : ''}" data-id="${n.id}" transform="translate(${x} ${y})" ${ok ? 'tabindex="0" role="button"' : ''} aria-label="${NODE_NAME[n.type]}">
       ${ok ? nodePulse(n.type, r) : ''}
       <path d="${nodeShape(n.type, r)}" fill="${vis ? '#f2a59c' : NODE_COL[n.type]}" stroke="#332929" stroke-width="3" opacity="${ok || vis ? 1 : 0.55}"/>
       <g transform="scale(${n.type === 'boss' ? 1.4 : 1})">${nodeIcon(n.type)}</g></g>`;
   }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}">${lines}${circles}</svg>`;
+}
+function openMap() {
+  state = 'map'; controls(false); clearRoom(); tip('');
+  $('bossbar').classList.add('hidden');
+  snap();
   show(`<div class="mapscr"><div class="mapside"><div class="row maphead"><h2>Act 1: The Dungeon</h2>
      <div class="row"><button class="btn ghost" id="book">Spellbook</button></div></div>
     ${bossLine()}
-    <div class="stats"><span>HP <b>${run.hp}/${run.maxHp}</b></span><span>MP <b>${wholeMp()}/${run.maxMp}</b></span><span>Gold <b>${run.gold}</b></span><span>Deck <b>${run.deck.length} cards</b></span></div>
-    ${run.relics.length ? `<div class="relics">${run.relics.map(id => { const r = relicById(id); return `<span class="relic" title="${esc(r.desc)}">${relicIcon(r, 24)}${esc(r.name)}</span>`; }).join('')}</div>` : ''}
-    <p>${run.node ? 'Pick your next room.' : 'Pick a starting room. Plan your path to the boss.'}</p></div>
-    <div id="mapwrap"><svg viewBox="0 0 ${W} ${H}">${lines}${circles}</svg></div>
+    <div class="stats"><span>HP <b>${run.hp}/${run.maxHp}</b></span><span>MP <b>${wholeMp()}/${run.maxMp}</b></span><span>Gold <b>${run.gold}</b></span></div>
+    ${run.relics.length ? `<div class="relics">${run.relics.map(id => { const r = relicById(id); return `<button class="relic" data-id="${id}" aria-label="${esc(r.name)}">${relicIcon(r, 26)}</button>`; }).join('')}</div>` : ''}
+    <p>${run.node ? 'Pick your next room.' : 'Pick your first room.'}</p></div>
+    <div id="mapwrap"></div>
     <div class="legend">${Object.keys(NODE_COL).map(t => `<span><svg viewBox="-24 -24 48 48" aria-hidden="true"><path d="${nodeShape(t, 17)}" fill="${NODE_COL[t]}"/>${nodeIcon(t)}</svg>${NODE_NAME[t]}</span>`).join('')}</div></div>`);
+  const box = $('mapwrap'); box.innerHTML = drawMap(box.clientWidth, box.clientHeight);
   const go = el => enterNode(el.dataset.id);
   scr.querySelectorAll('.node.can').forEach(el => { el.addEventListener('click', () => { initAudio(); go(el); }); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') go(el); }); });
   on('#book', spellbook);
-  requestAnimationFrame(() => { const el = scr.querySelector('.node.can'); if (el) el.scrollIntoView({ block: 'center' }); });
+  on('.bossline', el => el.setAttribute('aria-expanded', el.classList.toggle('open')));
+  on('.relic', el => zoomCard(relicItem(relicById(el.dataset.id))));
 }
 function enterNode(id) {
   const n = nodeById(id);
@@ -2952,7 +3062,7 @@ const KEYWORDS = {
   charge: ['Charge', 'charge', '+1 per Lightning card you cast, up to 5.'],
   chain: ['Chain', 'chains?', 'Jumps to nearby enemies. The number is how many it hits.'],
   pierce: ['Pierce', 'pierces?', 'Hits everyone in line.'],
-  draw: ['Draw a card', 'draws? (?:a|1) card', '1 extra card in hand for a few casts.'],
+  draw: ['Draw a card', 'draws? (?:a|1) card', '1 extra card in hand. It goes back after 2 casts.'],
   summon: ['Summon', 'summons?', 'Fights for you. Up to 3.'],
   hex: ['Hex', 'hex(?:es)?', 'Clogs your hand. Cast 2 other spells to clear it.'],
 };
@@ -3114,7 +3224,7 @@ function merchant() {
   const shelf = (name, want) => { const cards = stock.map((o, i) => !want(o) ? '' : o.sold ? '<div class="spellc gone"><span class="in">Sold</span></div>' : shopCard(optionCard(o, i))).join(''); return cards && `<section><h3 class="shelf">${name}</h3><div class="deal">${cards}</div></section>`; };
   const render = () => {
     show(`<h2>Merchant</h2><p>You have <b style="color:var(--gold)">${run.gold} gold</b> and ${run.hp}/${run.maxHp} HP.</p>
-     <div class="shelves">${shelf('Cards', o => o.learn)}${shelf('Relics', o => o.face === 'relic')}${shelf('Runes and auto-combos', o => o.face === 'rune' || o.face === 'combo')}${shelf('Potions', o => o.potion)}</div>
+     <div class="shelves">${shelf('Cards', o => o.learn)}${shelf('Relics', o => o.face === 'relic')}${shelf(rc && lk ? 'Runes, combos' : rc ? 'Runes' : 'Combos', o => o.face === 'rune' || o.face === 'combo')}${shelf('Potions', o => o.potion)}</div>
      <button class="card found svc" data-i="${stock.indexOf(removal)}" ${removal.sold || optionCard(removal).cant ? 'disabled' : ''}>${lootRow(`<span class="flame">${ico('flame')}</span>`, removal.sold ? 'Sold' : `Service · ${removal.price}g`, removal.title, removal.desc)}</button>
      <div class="row"><button class="btn gold" id="leave">Leave</button><button class="btn ghost" id="book">Spellbook</button></div>`);
     paintCards(scr);
@@ -3181,7 +3291,7 @@ const EVENTS = [
   }),
   () => {
     const target = pick(Object.keys(run.spells).filter(s => s !== 'slash').concat(['frost', 'ward', 'lightning']));
-    return { title: 'Sealed Vault', text: `Draw ${SPELLS[target].name} to open the door. You have 3 tries.`, puzzle: target };
+    return { title: 'Sealed Vault', text: `Draw ${SPELLS[target].name} to open the door. Inside: 50 gold and an upgraded card. You have 3 tries.`, puzzle: target };
   },
   () => ({
     title: 'Rune Carver', text: 'A dwarf can carve a rune into one of your spells.', leave: true,
@@ -3193,11 +3303,12 @@ const EVENTS = [
   }),
   () => {
     const a = randomPotion(); let b = randomPotion(); while (b === a) b = randomPotion();
+    const one = id => ({ ...potionItem(id), run: () => { gainPotion(id, () => eventResult('Alchemy Lab', `You took ${POTIONS[id].name}.`)); return null; } });
     return {
-      title: 'Alchemy Lab', text: 'Two old flasks still glow.', leave: true,
+      title: 'Alchemy Lab', text: 'Take one of the flasks, or both for 2 HP.', leave: true,
       options: [
-        { ...potionItem(a), run: () => { gainPotion(a, () => eventResult('Alchemy Lab', `You took ${POTIONS[a].name}.`)); return null; } },
-        { title: 'Take both', kind: 'Potions', desc: `${POTIONS[a].name} and ${POTIONS[b].name}, but a flask cuts you.`, cost: '2 HP', art: potionBottle(a) + potionBottle(b), can: () => run.hp > 2, run: () => { run.hp -= 2; gainPotion(a, () => gainPotion(b, () => eventResult('Alchemy Lab', 'You took both potions and lost 2 HP.'))); return null; } },
+        one(a), one(b),
+        { title: 'Take both', kind: 'Potions', desc: 'You get both, but one cuts you.', cost: '2 HP', art: potionBottle(a) + potionBottle(b), can: () => run.hp > 2, run: () => { run.hp -= 2; gainPotion(a, () => gainPotion(b, () => eventResult('Alchemy Lab', 'You took both potions and lost 2 HP.'))); return null; } },
       ],
     };
   },
@@ -3266,9 +3377,10 @@ function spellbook(back) {
     ${page(`Combos: ${combosFound.size} of ${Object.keys(PRIMES).length} found`, `Cast two spells within ${PRIME_WINDOW} seconds, and the first changes the second.${hinted.length ? ` Try starting with ${hinted.join(' or ')}.` : ''}`)}
     <div class="cards">${Object.entries(PRIMES).filter(([k]) => combosFound.has(k)).map(([k, p]) => { const [a, b] = k.split('>'); return `<div class="card"><span class="k">${SPELLS[a].name} + ${b === '*' ? 'any spell' : SPELLS[b].name}</span><span class="t">${esc(p.name)}</span><span class="d">${kw(p.desc)}</span></div>`; }).join('')}</div>
     ${mine.length ? `<h2 ${small}>Relics, runes and auto-combos</h2><div class="deal">${mine.map(o => itemCard({ ...o, still: true })).join('')}</div>` : ''}
-    <div class="row"><button class="btn gold" id="close">Close</button>${prev === 'room' ? '<button class="btn ghost" id="quit">Abandon run</button>' : ''}</div>`);
+    <div class="row"><button class="btn gold" id="close">Close</button><button class="btn ghost" id="snd">${muted ? 'Sound: off' : 'Sound: on'}</button>${prev === 'room' ? '<button class="btn ghost" id="quit">Abandon run</button>' : ''}</div>`);
   paintCards(scr);
   on('.deal button.spellc:not(.item)', el => zoomCard(bookCard(known.filter(x => x !== 'slash')[[...el.parentNode.children].indexOf(el) - 1])));
+  on('#snd', el => { muted = !muted; el.textContent = muted ? 'Sound: off' : 'Sound: on'; });
   on('#close', resumeFromBook);
   on('#quit', () => { saved = null; titleScreen(); });
 }
@@ -3289,8 +3401,8 @@ function openDeck() {
   const cards = list.map((c, i) => { const id = cBase(c), lv = cUp(c) ? 2 : 1, n = run.deck.filter(x => x === c).length;
     return { i, learn: id, title: cardTitle(c), count: n, lv, extra: moreAbout(id, lv) }; });
   kwTip(null);
-  d.innerHTML = `<div class="wrap"><div class="row deckhead"><h2>Your deck: ${run.deck.length} cards</h2><button class="btn gold" id="deckclose">Close</button></div><div class="deal">${cards.map(shopCard).join('')}</div></div>`;
-  d.classList.remove('hidden'); d.scrollTop = 0; paintCards(d);
+  d.innerHTML = `<div class="wrap"><div class="row deckhead"><h2>Your deck: ${run.deck.length} cards</h2><button class="btn gold" id="deckclose">Close</button></div><div class="body"><div class="deal">${cards.map(shopCard).join('')}</div></div></div>`;
+  d.classList.remove('hidden'); paintCards(d);
   d.querySelectorAll('.deal .spellc').forEach((el, i) => el.addEventListener('click', () => zoomCard(cards[i])));
   $('deckclose').onclick = () => { kwTip(null); d.classList.add('hidden'); d.innerHTML = ''; if (fight) { paused = false; controls(true); } else startFx(scr); };
 }
@@ -3320,7 +3432,6 @@ function victory() {
 
 $('deckhud').addEventListener('click', openDeck);
 $('menubtn').addEventListener('click', () => { if (state === 'room') spellbook(); });
-$('sndbtn').addEventListener('click', () => { initAudio(); muted = !muted; $('sndwave').style.opacity = muted ? 0.2 : 1; });
 
 // =====================================================================
 // Update
@@ -4361,15 +4472,15 @@ function setupBossBar() {
 // ---------- map ----------
 function bossLine() {
   const b = BOSSES[bossId()];
-  return `<div class="bossline" style="--bc:${b.color}"><svg viewBox="-19 -19 38 38"><path d="${nodeShape('boss', 14)}" fill="${b.color}" stroke="#332929" stroke-width="2"/>${b.icon}</svg><div><b>Boss: ${esc(b.name)}</b><small>${esc(b.blurb)}</small></div></div>`;
+  return `<button class="bossline" aria-expanded="false" style="--bc:${b.color}"><svg viewBox="-19 -19 38 38"><path d="${nodeShape('boss', 14)}" fill="${b.color}" stroke="#332929" stroke-width="2"/>${b.icon}</svg><span><b>Boss: ${esc(b.name)}</b><small>${esc(b.blurb)}</small></span></button>`;
 }
-function bossNode(n, x, y, ok, vis, r) {
+function bossNode(n, x, y, ok, vis, r, flat) {
   const b = BOSSES[bossId()];
   return `<g class="node ${ok ? 'can' : ''}" data-id="${n.id}" transform="translate(${x} ${y})" ${ok ? 'tabindex="0" role="button"' : ''} aria-label="Boss: ${esc(b.name)}">
     ${ok ? nodePulse(n.type, r) : ''}
     <path d="${nodeShape('boss', r)}" fill="${vis ? '#f2a59c' : b.color}" stroke="#332929" stroke-width="3"/>
     <g transform="scale(1.4)">${b.icon}</g>
-    <text y="${-r - 18}" text-anchor="middle" font-size="15" font-weight="800" fill="${b.color}" stroke="#332929" stroke-width="4" paint-order="stroke">${esc(b.name)}</text></g>`;
+    ${flat ? '' : `<text y="${-r - 14}" text-anchor="middle" font-size="15" font-weight="800" fill="${b.color}" stroke="#332929" stroke-width="4" paint-order="stroke">${esc(b.name)}</text>`}</g>`;
 }
 
 // ---------- Mirror Sorcerer: hostile copies of your spells ----------
@@ -4733,7 +4844,7 @@ function frame(now) {
   for (const s of surfaces) s.draw();
   // camera
   const portrait = innerHeight > innerWidth;
-  const height = (portrait ? 19 : 13) + (room?.kind === 'boss' ? (portrait ? 4.5 : 3) : 0), back = portrait ? 12 : 7.5;
+  const height = (portrait ? 19 : lowScreen() ? 15 : 13) + (room?.kind === 'boss' ? (portrait ? 4.5 : 4) : 0), back = portrait ? 12 : lowScreen() ? 8.6 : 7.5;
   // Keep the hero left of centre in landscape, so the drawing pad doesn't cover them.
   const ahead = room?.kind === 'boss' ? 1.5 : 0;
   camTarget.set(P.x + (portrait ? 0 : 2.2), 0, P.z + (portrait ? 2 - ahead : -3.2 - ahead));
@@ -4742,7 +4853,7 @@ function frame(now) {
   camera.position.lerp(camPos, state === 'title' ? 1 : Math.min(1, dt * 8));
   if (shakeT > 0) { shakeT -= dt; camera.position.x += rand(-1, 1) * shakeA; camera.position.y += rand(-1, 1) * shakeA * 0.5; if (shakeT <= 0) shakeA = 0; }
   camera.lookAt(camTarget);
-  placeView();
+  placeView(dt);
   renderer.render(scene, camera);
 }
 function idle(dt) {
@@ -4949,16 +5060,47 @@ function update(dt) {
   hud();
 }
 
-// Slide the picture so the hero stands in the part of the screen that no control covers:
-// up on an upright screen (cards, stick and pad are below), left on a low sideways one (potions).
-let viewKey = '';
-function placeView() {
-  const w = innerWidth, h = innerHeight, on = state !== 'title', boss = room?.kind === 'boss', low = h <= 430 && w > h, key = `${w},${h},${on},${boss}`;
-  if (key === viewKey) return;
+// Slide the picture so the hero stands above the hand and its MP row. Sideways the hero is beside the cards and may stand
+// lower, so that more of the room ahead is in view, and a boss is never pushed off the top.
+// When an enemy near the hero gets behind the cards or under the edge, slide a bit further, but never while drawing.
+// On a low sideways screen the hero also moves a little to the left, away from the cards.
+let viewKey = '', viewY = 0, handBox = null;
+const lowScreen = () => innerHeight <= 430 && innerWidth > innerHeight;
+function placeView(dt) {
+  const w = innerWidth, h = innerHeight, key = `${w},${h}`, fresh = key !== viewKey;
   viewKey = key;
-  camera.setViewOffset(w, h, on && low ? w * 0.05 : 0, !on ? 0 : h > w ? h * (boss ? 0.15 : 0.1) : low ? h * (boss ? 0.05 : 0.03) : 0, w, h);
+  if (fresh || !handBox) { const r = $('handbox').getBoundingClientRect(); handBox = r.height ? r : null; }
+  if (state === 'title') { camera.setViewOffset(w, h, 0, viewY = 0, w, h); return; }
+  if (state === 'room' && handBox && !pad.cur) {
+    camera.updateMatrixWorld();
+    const y = (x, z) => (-vtmp.set(x, 0, z).project(camera).y * 0.5 + 0.5) * h + viewY; // as if nothing had been slid
+    const hero = y(P.x, P.z + 0.55) - Math.max(handBox.top - 34, h > w ? 0 : h * 0.6);
+    let foe = 0, top = Infinity;
+    for (const e of enemies) {
+      if (e.dead) continue;
+      if (e.def.boss && w > h) top = y(e.x, e.z) - h * 0.27;
+      if (Math.hypot(e.x - P.x, e.z - P.z) > 11) continue;
+      const foot = y(e.x, e.z + e.r), sx = (vtmp.x * 0.5 + 0.5) * w;
+      foe = Math.max(foe, foot - (sx > handBox.left - 30 ? handBox.top - 24 : h - 40));
+    }
+    const goal = Math.max(0, Math.min(top, Math.max(hero, Math.min(foe, Math.max(0, hero) + h * 0.2))));
+    viewY = fresh ? goal : viewY + (goal - viewY) * Math.min(1, dt * 3);
+  }
+  $('padzone').classList.toggle('on', pad.drawing());
+  camera.setViewOffset(w, h, lowScreen() ? w * 0.05 : 0, viewY, w, h);
+}
+// Chrome on a sideways iPhone keeps the page clear of the notch and still reports the notch's width.
+function safeSides() {
+  const st = document.documentElement.style, sides = ['left', 'right'];
+  for (const k of sides) st.removeProperty(`--safe-${k}`);
+  const p = document.createElement('div');
+  p.style.cssText = 'position:absolute;visibility:hidden;padding:0 var(--safe-right) 0 var(--safe-left)';
+  document.body.append(p);
+  const c = getComputedStyle(p), inset = parseFloat(c.paddingLeft) + parseFloat(c.paddingRight); p.remove();
+  if (inset && innerWidth > innerHeight && innerWidth + inset <= Math.max(screen.width, screen.height) + 1) for (const k of sides) st.setProperty(`--safe-${k}`, '0px');
 }
 function resize() {
+  safeSides();
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h;
   camera.fov = h > w ? 52 : 42;
@@ -4970,6 +5112,7 @@ function resize() {
   $('rot').classList.toggle('hidden', !(h > w && state === 'room'));
 }
 addEventListener('resize', resize);
+addEventListener('resize', () => { if (state === 'map' && scr.querySelector('.mapscr')) openMap(); });
 resize();
 
 // Test hook (used by automated checks; harmless for players).
