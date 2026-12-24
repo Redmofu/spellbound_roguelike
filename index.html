@@ -55,7 +55,6 @@ button{font:inherit;color:inherit;cursor:pointer}
 #hudbtns{margin-left:auto;display:flex;gap:0;pointer-events:auto}
 .ib{width:44px;height:44px;border-radius:0;border:0;background:none;--cut:var(--blade);--rim:#a32921;--face:#2a1412;display:grid;place-items:center;padding:0}
 .ib svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:square;stroke-linejoin:miter}
-#chargepill{color:#d9fffa}
 #practice{position:fixed;inset:0;z-index:30;background:rgba(19,5,5,.82);display:grid;place-items:center;padding:10px}
 #practice .pcard{width:min(640px,96vw);max-height:96vh;overflow:hidden;border:2px solid var(--edge);border-radius:0;padding:12px;display:grid;gap:8px}
 #practice .phead{display:grid;gap:2px}#practice .phead b{font-size:20px}#practice .phead span{font-size:15px;opacity:.85}
@@ -227,6 +226,16 @@ button{font:inherit;color:inherit;cursor:pointer}
 .badge.hero .edge{stroke:#ffd9d3}
 .badge.hero .blk path{fill:#3d97f0;stroke:#332929;stroke-width:2.5;stroke-linejoin:miter}
 .badge :is(.heat,.brn) rect{fill:#f26419}.badge :is(.heat,.brn) .edge{stroke:#ffd9b0}
+.badge .charge rect{fill:#8ff0e6}.badge .charge .edge{stroke:#f2fffd}.badge .charge .empty{fill:#1f4643}
+.badge.hero .charge{width:calc(44px*var(--k,1));height:calc(44px*var(--k,1));align-self:flex-end}
+.badge.hero .beat{width:40px;height:40px;align-self:flex-end}.beat circle{fill:#332929}.beat path{fill:none;stroke:#24476e;stroke-width:8}.beat path.on{stroke:#5fb0ff}
+.beat.ready circle{fill:#1c5fae;stroke:#d6eaff;stroke-width:2}.beat.ready path{stroke:#d6eaff}
+.badge.treeb{z-index:500;align-items:flex-end}.badge.treeb.young .atk{filter:grayscale(1) brightness(.7)}
+.badge.treeb .lf{width:19px;height:25px;margin-left:1px}.badge.treeb .lf path{fill:#4d2220;stroke:#ffd9d3;stroke-width:4;stroke-linejoin:miter}.badge.treeb .lf.on path{fill:#ff8f80}
+#keepbtn{position:absolute;z-index:6;right:calc(52% + 10px);bottom:calc(12px + var(--safe-bottom));width:54px;height:54px;border:0;padding:0;background:#2a1412;color:#fff3ee;clip-path:var(--hex);display:grid;place-content:center;justify-items:center;touch-action:none;cursor:pointer;opacity:.9}
+#keepbtn.hidden{display:none}#keepbtn svg{width:21px;height:21px}#keepbtn path{fill:currentColor}#keepbtn small{font:inherit;font-size:14px;line-height:1}
+#keepbtn.on{background:#fff3ee;color:#a32921}#keepbtn.soon{background:#d60d00;animation:beat .75s ease-in-out infinite}
+.badge.treeb .atk{width:31px;height:31px}.badge.treeb .atk path{fill:var(--c)}
 .badge.hero .heat{width:calc(38px*var(--k,1));height:calc(38px*var(--k,1));align-self:flex-end}
 .badge .brn{width:calc(31px*var(--k,1));height:calc(31px*var(--k,1));align-self:flex-end}
 .badge .notch{stroke:#332929;stroke-width:2}.badge .brn .notch{display:none}
@@ -234,8 +243,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .badge .crk path{fill:#00d6c7;stroke:#0d3532;stroke-width:2;stroke-linejoin:miter}
 .badge .crk .lit{fill:#d9fffa;stroke:none}
 .badge .crk .split{fill:none;stroke:#0d3532;stroke-width:3;opacity:0}
-.badge .crk b,.badge .heat b{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:-5px}
-.badge .crk b{font-size:18px;color:#a5f7ee}.badge.hero .heat b{font-size:21px;color:#ffd36b}
+.badge .crk b,.badge :is(.heat,.charge,.beat) b{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:-5px}
+.badge .crk b{font-size:18px;color:#a5f7ee}.badge.hero .heat b{font-size:21px;color:#ffd36b}.badge.hero .charge b{white-space:nowrap;font-size:19px;color:#d9fffa}.badge.hero .beat b{font-size:21px;color:#a9d4ff}
 .badge .crk:is([data-n="1"],[data-n="2"]) .left path,.badge .crk[data-n="2"] .right path{fill:#14605b}
 .badge .crk g{transform-box:view-box;transition:transform .16s ease-out}
 .badge .crk:is([data-n="1"],[data-n="2"]) .left{transform:translate(-10px,9px) rotate(-34deg)}
@@ -250,7 +259,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 @keyframes beat{0%,60%,100%{scale:1}25%{scale:1.32}}
 #hurt.low{animation:lowhp 1.5s ease-in-out infinite alternate}
 @keyframes lowhp{from{opacity:.18}to{opacity:.5}}
-@media (prefers-reduced-motion:reduce){.badge.hero.low .hp{animation:none}#hurt.low{animation:none;opacity:.35}}
+@media (prefers-reduced-motion:reduce){.badge.hero.low .hp{animation:none}#hurt.low,#keepbtn.soon{animation:none}#hurt.low{opacity:.35}}
 .num{z-index:1100;position:absolute;font-weight:800;font-size:20px;text-shadow:0 2px 0 #000,0 0 6px rgba(0,0,0,.6);transform:translate(-50%,-50%);white-space:nowrap}
 #banner{position:absolute;left:0;right:0;top:34%;text-align:center;z-index:7;pointer-events:none;font-weight:800;font-size:clamp(28px,6vw,48px);text-shadow:0 3px 0 #000,0 0 20px rgba(255,179,170,.6);opacity:0;transition:opacity .3s}
 #banner small{display:block;font-size:16px;opacity:.85}
@@ -499,6 +508,7 @@ button.relic{border:0;padding:3px}
 #tip:not(.hidden)~#rot{display:none}
 /* Upright: the hand and its MP stand above the stick and the pad, so no thumb covers a cost; potions lie under the stick */
 @media (orientation:portrait){#app{--split:60%}
+  #keepbtn{right:calc(10px + var(--safe-right));bottom:calc(100% - var(--split) + 8px)}
   #joyzone,#padzone,#inkzone{top:var(--split)}#joyzone{width:44%}#padzone,#inkzone{width:calc(56% - var(--safe-right))}
   #joy{left:calc(22vw);bottom:calc(min(94px,40vh - 148px) + var(--safe-bottom))}#joyzone .zhint{bottom:auto;top:10px}
   .potb{width:min(42px,12vw);height:min(42px,12vw)}#potions{gap:min(8px,1.6vw);top:auto;left:22%;transform:translateX(-50%);bottom:calc(16px + var(--safe-bottom));flex-direction:row}
@@ -562,7 +572,7 @@ button.relic{border:0;padding:3px}
   .puzzle{width:min(calc(100vh - 78px),300px);height:min(calc(100vh - 78px),300px)}.puzzle+p{max-width:170px}.page div:has(>.puzzle){display:flex;gap:16px;align-items:center}
   h1.logo{font-size:min(27vh,104px)}
   /* fight: the drawing pad starts right under the buttons; the boss bar uses the gap between the bars and the buttons */
-  #padzone,#inkzone{top:calc(58px + var(--safe-top))}
+  #padzone,#inkzone{top:calc(58px + var(--safe-top))}#keepbtn{width:46px;height:46px;right:calc(52% + 3px);bottom:calc(4px + var(--safe-bottom))}#keepbtn svg{width:17px;height:17px}#keepbtn small{font-size:13px}
   .hc{flex-basis:63px}.nexts{flex-basis:32px}#joy{width:108px;height:108px;margin:-54px 0 0 -54px;background-size:100%}#knob{width:46px;height:46px;margin:-23px}#meta{font-size:14px;opacity:.85}
   #handbox{gap:5px}#mpgems{height:20px}#mpgems b{font-size:20px}
   #bossbar{transform:none;top:calc(6px + var(--safe-top));width:auto;left:calc(var(--safe-left) + 338px);right:calc(var(--safe-right) + 122px)}
@@ -584,7 +594,7 @@ button.relic{border:0;padding:3px}
       <div id="bars">
         <div class="bar hidden" id="superbar"><i></i><b></b></div>
       </div>
-      <div id="meta"><span id="gold"></span><span id="floor"></span><span id="chargepill" class="hidden"></span></div>
+      <div id="meta"><span id="gold"></span><span id="floor"></span></div>
       <div id="prime" class="hidden"></div>
     </div>
     <div id="hudbtns">
@@ -595,7 +605,7 @@ button.relic{border:0;padding:3px}
   <div id="bossbar" class="hidden"><span id="bossname"></span><div class="bar"><i></i><u></u><u></u></div></div>
   <div id="joyzone" class="hidden"><div id="joy"><div id="knob"></div></div><div class="zhint">Move</div></div>
   <div id="padzone" class="hidden"><div id="padmsg"></div><div id="peek" class="hidden"></div><div class="zhint">Swipe to slash, draw glyphs to cast</div></div>
-  <div id="handbox" class="hidden"><div id="mpgems" aria-label="MP"><b></b><div></div></div><div id="hand"></div></div><div id="inkzone" class="hidden"><canvas id="pad"></canvas></div><div id="potions" class="hidden"></div>
+  <div id="handbox" class="hidden"><div id="mpgems" aria-label="MP"><b></b><div></div></div><div id="hand"></div></div><div id="inkzone" class="hidden"><canvas id="pad"></canvas></div><div id="potions" class="hidden"></div><button id="keepbtn" class="hidden" aria-label="Keep a card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 1H19L16.500 7H14L12 23L10 7H7.500Z"/></svg><small>Keep</small></button>
   <div id="nums"></div>
   <div id="banner"></div>
   <button class="btn hidden" id="deckbtn"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="11" height="15" rx="2"/><path d="M6 6.5L4.6 7a1.6 1.6 0 0 0-1 2l3.6 10.6a1.6 1.6 0 0 0 2 1L13 19.4"/></svg>Deck <b></b></button>

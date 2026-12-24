@@ -288,6 +288,7 @@ export function awaitsMore(strokes, allowed) {
 //   curl = small loop beside it, underline = line below, check = ✓, tail = line sticking out,
 //   cross = small x, ring = circle around it, through = line across it, xin = X inside,
 //   inner:<shape> = smaller shape inside, beside:<shape> = second shape next to it.
+//   Magic circles: inring = a second circle inside the first, core:<shape> = a shape in the middle of both, across = a line through both.
 function wave(seg = 40, periods = 1.5) { const p = []; for (let i = 0; i <= seg; i++) { const t = i / seg; p.push([t, 0.5 - 0.28 * Math.sin(t * periods * Math.PI * 2)]); } return p; }
 const BASE_SHAPES = {
   circle: [[circle()], [circle(0.5, 0.5, 0.5, 0.42)], [circle(0.5, 0.5, 0.42, 0.5)]],
@@ -324,12 +325,15 @@ function recipeDrawing(base, marks) {
     if (k === 'underline') out.push([[0.05, 1.18], [0.95, 1.18]]);
     if (k === 'check') out.push([[0.86, 0.98], [0.98, 1.12], [1.22, 0.8]]);
     if (k === 'tail') out.push([[1.02, 0.5], [1.45, 0.5]]);
-    if (k === 'dot') out.push([[1.12, 0.06], [1.125, 0.065]]);
+    if (k === 'dot') { const [x, y] = marks.includes('ring') ? [1.22, -0.22] : [1.12, 0.06]; out.push([[x, y], [x + 0.005, y + 0.005]]); } // outside the ring, which would hide it
     if (k === 'cross') out.push([[0.98, -0.18], [1.22, 0.06]], [[1.22, -0.18], [0.98, 0.06]]);
     if (k === 'ring') out.push(circle(0.5, 0.5, 0.78));
     if (k === 'through') out.push([[-0.2, 0.62], [1.2, 0.62]]);
     if (k === 'xin') out.push([[0.22, 0.22], [0.78, 0.78]], [[0.78, 0.22], [0.22, 0.78]]);
-    if (k === 'inner') out.push(...tf(BASE_SHAPES[arg][0], 0.48, 0, 0.02));
+    if (k === 'inring') out.push(circle(0.5, 0.5, 0.35));
+    if (k === 'core') out.push(...tf(BASE_SHAPES[arg][0], 0.4, 0, 0));
+    if (k === 'across') out.push([[-0.12, 0.5], [1.12, 0.5]]);
+    if (k === 'inner') { const same = marks.filter(o => o === m).length > 1; out.push(...tf(BASE_SHAPES[arg][0], same ? 0.42 : 0.48, same ? (out.length > 1 ? 0.17 : -0.17) : 0, 0.02)); } // two of the same stand side by side
     if (k === 'beside') out.push(...tf(BASE_SHAPES[arg][0], 0.8, 1.1, 0));
   }
   return fit(out);
@@ -429,12 +433,17 @@ function recipeCost(R, H, rival = false) {
   let miss = 0;
   for (const m of R.marks) {
     const [k, arg] = m.split(':');
-    let i = left.findIndex(x => x.t === k);
+    let i = left.findIndex(x => x.t === (k === 'across' ? 'through' : k));
+    if (k === 'inring' || k === 'core') { // two shapes inside: the bigger one is the second circle
+      const size = x => x.t === 'inner' ? sInfo(x.s).diag : -1, best = left.reduce((a, x) => size(x) > size(a) ? x : a, { t: '' });
+      i = left.indexOf(best);
+    }
     if (i < 0 && k === 'curl') i = left.findIndex(x => x.t === 'dot' && x.low);
     if (i < 0) { miss++; continue; }
     if (rival && k === 'dot' && left[i].low) cost += 0.3;
     const got = left.splice(i, 1)[0];
     if (arg) cost += 0.45 * Math.max(0, shapeDists(got.s)[arg] - 0.6);
+    if (k === 'inring') cost += 0.45 * Math.max(0, shapeDists(got.s).circle - 0.8);
     if (k === 'ring') cost += 0.6 * Math.max(0, shapeDists(got.s).circle - 0.8);
   }
   return { cost: cost + 0.9 * left.length, miss };
