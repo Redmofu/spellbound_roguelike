@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Spellbound</title>
+<meta name="theme-color" content="#332929">
+<meta name="description" content="A phone roguelike where you draw your spells.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="app/icons/icon-192.png">
+<link rel="apple-touch-icon" href="app/icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Spellbound">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="stylesheet" href="app/app.css">
+<script src="app/app.js"></script>
+<style>
+:root{--bg:#332929;--ink:#fff3ee;--gold:#f2a59c;--cyan:#ff8a7d;--hp:#d60d00;--mp:#f3e2d3;--hex:polygon(50% 0,100% 30%,100% 70%,50% 100%,0 70%,0 30%);--blade:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);--tips:polygon(var(--tip,12px) 0,calc(100% - var(--tip,12px)) 0,100% 50%,calc(100% - var(--tip,12px)) 100%,var(--tip,12px) 100%,0 50%);--line:rgba(255,226,214,.18);--paper:#f3e2d3;--dark:#2a1412;--edge:#8c655e}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:18px/1.4 "Metal Mania",system-ui,sans-serif;font-synthesis:none;letter-spacing:.02em;overflow:hidden;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;cursor:pointer}
+#app{position:fixed;inset:0}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hidden{display:none!important}
+.ico{width:1.05em;height:1.05em;fill:currentColor;fill-rule:evenodd;vertical-align:-.16em}
+.one{height:.74em;width:auto;fill:currentColor;margin:0 .05em}
+/* Sharp buttons: rim and face are clipped layers behind the content, so focus outlines still show */
+.btn,.ib,.potb{position:relative;isolation:isolate}
+.btn::before,.btn::after,.ib::before,.ib::after,.potb::before,.potb::after{content:'';position:absolute;inset:0;z-index:-1;clip-path:var(--cut);background:var(--rim)}
+.btn::after,.ib::after,.potb::after{inset:2px;background:var(--face)}
+
+/* HUD */
+#hud{position:absolute;left:0;right:0;top:0;padding:calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left));display:flex;gap:10px;align-items:flex-start;pointer-events:none;z-index:5}
+#bars{display:grid;gap:5px;width:min(42vw,260px)}
+.bar{--tip:8px;position:relative;height:18px;background:#1b0b0a;clip-path:var(--tips);overflow:hidden}
+.bar i{position:absolute;inset:0;transform-origin:left;transition:transform .15s}
+#hpbar i{background:linear-gradient(#ff5b47 0 45%,var(--hp) 46%)}
+#hpbar s{position:absolute;top:0;bottom:0;width:0;background:linear-gradient(#8fc4f7,#3d97f0);opacity:.9;border-left:1px solid #fff}
+#mpgems{display:flex;align-items:center;gap:5px;height:24px}
+#mpgems b{min-width:22px;font-size:23px;line-height:1;text-align:center;font-weight:400;color:var(--mp);filter:drop-shadow(0 1px 0 #1b0b0a) drop-shadow(0 0 2px #1b0b0a)}
+#mpgems div{flex:1;display:flex;gap:2px;height:100%}
+#mpgems span{position:relative;flex:1;max-width:23px;clip-path:var(--hex);background:#1b0b0a}
+#mpgems span:nth-child(5n+6){margin-left:5px}
+#mpgems i{position:absolute;inset:2px;clip-path:inherit;background:#8c655e;transform-origin:bottom}
+#mpgems .on i{background:linear-gradient(115deg,#fff 0 32%,var(--mp) 33% 60%,#c9a393 61%)}
+#superbar{height:11px}#superbar b{font-size:9px;line-height:8px}
+#superbar i{background:linear-gradient(#feeae6,#f2a59c)}
+#superbar.full{animation:spulse .7s ease-in-out infinite alternate}
+@keyframes spulse{to{filter:brightness(1.5)}}
+.bar b{position:absolute;inset:0;font-size:13px;line-height:19px;text-align:center;font-weight:800;text-shadow:0 1px 2px #000}
+#meta{display:flex;gap:10px;font-weight:800;font-size:16px;text-shadow:0 1px 3px #000;margin-top:2px}
+#meta span:first-child{color:var(--gold)}
+#hudbtns{margin-left:auto;display:flex;gap:8px;pointer-events:auto}
+.ib{width:44px;height:44px;border-radius:0;border:0;background:none;--cut:var(--blade);--rim:#a32921;--face:#2a1412;display:grid;place-items:center;padding:0}
+.ib svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:square;stroke-linejoin:miter}
+#blockpill{color:#8fc4f7}
+#chargepill{color:#d9fffa}
+#practice{position:fixed;inset:0;z-index:30;background:rgba(19,5,5,.82);display:grid;place-items:center;padding:10px}
+#practice .pcard{width:min(640px,96vw);max-height:96vh;overflow:auto;border:2px solid var(--edge);border-radius:0;padding:12px;display:grid;gap:8px}
+#practice .phead{display:grid;gap:2px}#practice .phead b{font-size:20px}#practice .phead span{font-size:15px;opacity:.85}
+#practice .pmain{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:center}
+#practice .ppad{position:relative;width:min(56vh,300px,80vw);aspect-ratio:1;border-radius:0;border:1.5px solid rgba(255,179,170,.35);background:#1b0b0a;touch-action:none}
+#practice .ppad canvas{position:absolute;inset:0;width:100%;height:100%}
+#practice .pguide{opacity:.35;pointer-events:none}
+#practice .pside{display:grid;gap:6px;justify-items:center;max-width:220px;text-align:center}
+#practice .pfx{width:110px;height:110px;border-radius:0}
+#practice .pmsg{font-size:16px;margin:0}#practice .pstat{font-size:14px;opacity:.75;margin:0}
+#practice .psig{background:#1b0b0a;border-radius:0}
+#practice .btn{color:#fff3ee}#practice .btn.ghost{--face:#70312d}
+/* Potions sit outside the drawing pad, so a stroke never lands on one: between the two thumbs on a sideways screen, above the stick on an upright one */
+#potions{position:absolute;left:45%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:5;pointer-events:none}
+.potb{width:min(42px,6vw);height:min(42px,6vw);border:0;background:none;--cut:var(--hex);--rim:var(--c,#70312d);--face:#2a1412;display:grid;place-items:center;font-size:21px;line-height:1;color:var(--c);padding:0;pointer-events:auto;cursor:pointer;touch-action:none}
+.potb.empty{opacity:.35;pointer-events:none}
+#prime{margin-top:5px;max-width:min(46vw,320px);background:rgba(34,17,16,.75);border:1.5px solid var(--gold);border-radius:0;padding:3px 8px 5px;font-size:12.5px;font-weight:700;line-height:1.3;position:relative;overflow:hidden}
+#prime b{color:var(--gold);display:block;font-size:13.5px}
+#prime i{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--gold);transform-origin:left}
+.intent{z-index:1050;position:absolute;left:0;top:0;width:40px;height:44px;clip-path:var(--hex);display:grid;place-items:center;background:conic-gradient(rgba(255,255,255,.85) var(--f,0deg),rgba(0,0,0,.45) 0);padding:4px}
+.intent svg{width:26px;height:26px;background:#332929;clip-path:var(--hex);padding:3px}
+.intent.big{width:54px;height:60px;background:conic-gradient(#ff4a38 var(--f,0deg),rgba(0,0,0,.5) 0)}
+.intent.big svg{width:38px;height:38px}
+.intent img{display:block}
+/* Ink Sprite smudge on the drawing pad: strokes through it are ignored */
+.inkblot{position:absolute;z-index:3;pointer-events:none;border-radius:47% 53% 42% 58%/55% 41% 59% 45%;background:radial-gradient(circle at 45% 40%,#372524 0,#1f0f0e 55%,#170807 70%);box-shadow:0 0 0 6px rgba(31,15,14,.55),18px -10px 0 -4px #1f0f0e,-14px 16px 0 -6px #1f0f0e,6px 22px 0 -8px #1f0f0e;opacity:1;animation:inkin .25s ease-out}
+@keyframes inkin{from{transform:scale(.3)}}
+#bossbar{position:absolute;left:50%;transform:translateX(-50%);top:calc(64px + env(safe-area-inset-top));width:min(60vw,420px);z-index:5;text-align:center;font-weight:800;font-size:15px;text-shadow:0 1px 3px #000;pointer-events:none}
+#bossbar .bar{height:12px;margin-top:3px}
+#bossbar .bar i{background:linear-gradient(#ff8977,#a32921)}
+@media (orientation:portrait){#bossbar{top:calc(84px + env(safe-area-inset-top))}} /* below the gold and floor line */
+/* the marks where a boss changes: 60% and 25% */
+#bossbar .bar u{position:absolute;z-index:1;top:0;bottom:0;width:4px;margin-left:-2px;background:#fff3ee;transform:skewX(-20deg)}
+#bossbar .bar u:nth-of-type(1){left:60%}#bossbar .bar u:nth-of-type(2){left:25%}
+#bossbar[data-ph="2"]{filter:drop-shadow(0 0 6px #d60d00)}
+#bossbar[data-ph="3"]{animation:bossrage .5s infinite alternate}
+@keyframes bossrage{from{filter:drop-shadow(0 0 3px #d60d00)}to{filter:drop-shadow(0 0 10px #ff4a38)}}
+@media (prefers-reduced-motion:reduce){#bossbar[data-ph="3"]{animation:none;filter:drop-shadow(0 0 9px #ff4a38)}}
+/* boss pool */
+.intent canvas{width:28px;height:28px;background:#332929;clip-path:var(--hex);padding:2px}
+.intent.glyph{width:48px;height:48px;background:conic-gradient(#80ece0 var(--f,0deg),rgba(0,0,0,.5) 0)}
+.intent.glyph canvas{width:38px;height:38px}
+.intent.core{width:48px;height:48px;background:conic-gradient(#f2a59c var(--f,0deg),rgba(0,0,0,.5) 0)}
+.intent.core svg{width:36px;height:36px}
+#bossrhythm{display:flex;justify-content:center;align-items:center;gap:3px;margin-top:4px}
+#bossrhythm:empty{display:none}
+#bossrhythm span{width:22px;height:24px;clip-path:var(--hex);background:#332929;display:grid;place-items:center;opacity:.45;border:2px solid transparent}
+#bossrhythm span.on{opacity:1;border-color:#fff;transform:scale(1.15)}
+#bossrhythm span svg{width:16px;height:16px}
+#bossrhythm em{font-style:normal;opacity:.6}
+.bossline{display:flex;align-items:center;gap:10px;margin:6px 0 4px;padding:8px 12px;border-radius:0;border:2px solid var(--bc);text-align:left}
+.bossline svg{width:40px;height:40px;flex:none}
+.bossline b{display:block;font-size:16px}
+.bossline small{display:block;font-size:14.5px;opacity:.85;line-height:1.35}
+
+/* Control zones */
+#joyzone,#padzone{position:absolute;bottom:0;z-index:4;touch-action:none}
+#joyzone{left:0;width:42%;top:30%}
+#padzone{right:0;width:52%;top:84px}
+#padzone{border-radius:0;background:radial-gradient(circle at 50% 55%,rgba(255,179,170,.10),rgba(40,23,22,.28) 70%);border-left:1.5px solid rgba(255,179,170,.25);border-top:1.5px solid rgba(255,179,170,.25)}
+#pad{position:absolute;inset:0;width:100%;height:100%}
+.zhint{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));text-align:center;font-size:13px;font-weight:700;opacity:.55;pointer-events:none;text-shadow:0 1px 2px #000}
+#joy{position:absolute;width:128px;height:128px;margin:-64px 0 0 -64px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128' fill='%23160a09' fill-opacity='.45' stroke='%23f3e2d3' stroke-opacity='.55' stroke-width='2'%3E%3Cpath d='M64 3L78 38 106 22 90 50 125 64 90 78 106 106 78 90 64 125 50 90 22 106 38 78 3 64 38 50 22 22 50 38Z'/%3E%3C/svg%3E");pointer-events:none;left:110px;bottom:60px;top:auto}
+#knob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;clip-path:polygon(50% 0,82% 18%,100% 50%,82% 82%,50% 100%,18% 82%,0 50%,18% 18%);background:conic-gradient(#d60d00 0 12.5%,#a32921 0 25%,#70312d 0 37.5%,#4a1a17 0 50%,#70312d 0 62.5%,#a32921 0 75%,#f2a59c 0 87.5%,#ff5b47 0)}
+#padzone .zhint{top:10px;bottom:auto}
+/* Hand of 4 spell cards + next card. The whole card has the element's colour (--c), a fusion card a second one (--c2) */
+#hand{position:absolute;left:48%;right:8px;bottom:calc(6px + env(safe-area-inset-bottom));z-index:5;display:flex;gap:6px;align-items:flex-end;justify-content:center;pointer-events:none}
+.hc{position:relative;flex:0 1 68px;aspect-ratio:5/7;filter:drop-shadow(0 2px 2px rgba(0,0,0,.6));transition:opacity .15s,filter .15s}
+.hc>i,.hc>u,.hc>.nx{position:absolute}.hc .slot{position:absolute;inset:0}
+/* MP cost: a bone-white crystal, on hand cards and on menu cards */
+.spellc .gem{isolation:isolate;display:grid;place-items:center;font-weight:400;line-height:1;color:#2a1412}
+.spellc .gem::before,.spellc .gem::after{content:'';position:absolute;inset:0;z-index:-1;clip-path:var(--hex);background:#2a1412}
+.spellc .gem::after{inset:7%;background:linear-gradient(115deg,#fff 0 32%,var(--mp) 33% 66%,#d3b0a0 67%)}
+.spellc .gem.up::before{background:var(--hp)}
+.hc i{inset:0;display:grid;place-items:center;font-style:normal;font-size:24px;color:#fff;text-shadow:0 0 3px #000,0 0 6px #000}
+.hc u{left:50%;bottom:100%;transform:translateX(-50%);margin-bottom:4px;white-space:nowrap;font-size:12px;line-height:1.2;text-decoration:none;color:#2a1412;background:var(--gold);padding:1px 6px;display:none;z-index:1}
+.hc.primed .spellc{--rar:#fff}
+.hc.primed{animation:primepulse .9s ease-in-out infinite alternate;filter:drop-shadow(0 0 5px var(--gold)) drop-shadow(0 0 2px #fff)}
+.hc.primed u{display:block}
+@keyframes primepulse{to{transform:translateY(-4px)}}
+@media (prefers-reduced-motion:reduce){.hc.primed{animation:none}}
+/* Not enough MP or recharging: grey, but the colour and the shape stay readable */
+.hc .spellc{filter:none}
+.hc.low{filter:saturate(.3) brightness(.55)}
+.hc.cool{filter:grayscale(1) brightness(.5)}.hc.cool i{filter:brightness(2)}
+.hc.empty{border:2px dashed rgba(243,226,211,.3)}
+.hc.next{flex:0 1 46px;margin-left:4px}
+.hc.next .name{display:none}.hc.next .spellc .art{height:70%}
+.hc.next .nx{left:0;right:0;bottom:100%;margin-bottom:5px;text-align:center;font-size:12px;line-height:1;text-shadow:0 1px 2px #000}
+.hc.enter{animation:cardin .5s ease-out}
+/* a new card slides in and flashes, so you notice what just arrived */
+@keyframes cardin{0%{transform:translateY(45%) scale(.85);opacity:0}45%{transform:none;opacity:1;filter:brightness(1.7)}}
+#peek{position:absolute;left:6px;right:6px;bottom:calc(var(--handh,122px) + env(safe-area-inset-bottom));z-index:6;display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none}
+#peek .card{max-width:260px;width:100%;border:2px solid var(--gold);box-shadow:0 8px 30px rgba(0,0,0,.6)}
+#peek canvas{width:56px;height:56px;float:right;margin:0 0 0 8px;border-radius:0}
+#peek .card{padding:10px;gap:3px}#peek .card .t{font-size:17px}#peek .card .d{font-size:18px;line-height:1.3}
+#peek small{font-size:13px;font-weight:700;opacity:.8;text-shadow:0 1px 2px #000}
+.card .ic{display:block;font-size:14px;font-weight:700;opacity:.9;margin:2px 0}
+#padmsg{position:absolute;left:0;right:0;top:42%;text-align:center;font-weight:800;font-size:22px;pointer-events:none;text-shadow:0 2px 6px #000;opacity:0;transition:opacity .2s}
+#padmsg small{display:block;font-size:15px;font-weight:700;opacity:.85}
+
+#nums{position:absolute;inset:0;pointer-events:none;z-index:6;overflow:hidden}
+.badge{position:absolute;left:0;top:0;display:flex;filter:drop-shadow(0 2px 2px rgba(0,0,0,.55))}
+.badge span{position:relative;display:grid;place-items:center;width:31px;height:31px}
+.badge svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.badge b{position:relative;font-size:20px;font-weight:400;line-height:1;letter-spacing:0;color:#fff;-webkit-text-stroke:3px #1f1414;paint-order:stroke fill}
+.badge .atk path{fill:#ead2cc;stroke:#332929;stroke-width:2.5;stroke-linejoin:round}
+.badge .empty{fill:#4d2220}
+.badge rect{fill:#ff3a26;transition:transform .25s ease-out}
+.badge .edge{fill:none;stroke:#332929;stroke-width:2.5;stroke-linejoin:round}
+.badge.boss{left:-24px;right:-24px;top:6px;bottom:auto;justify-content:space-between}
+.badge.boss span{width:46px;height:46px}
+/* Glyph Golem weakness chip: element symbol + name, ring shows time left before it changes */
+.badge .weak{width:38px;height:42px;margin-right:2px;padding:3px}
+.badge .weak::before{content:'';position:absolute;inset:0;clip-path:var(--hex);background:conic-gradient(var(--c) calc(var(--t,1) * 360deg),#5b4644 0)}
+.badge .weak canvas{position:relative;width:100%;height:100%;clip-path:var(--hex);background:#332929}
+.badge .weak small{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:1px;font-size:12px;color:var(--c);-webkit-text-stroke:3px #332929;paint-order:stroke fill;white-space:nowrap}
+.badge.boss b{font-size:25px}
+.num{z-index:1100;position:absolute;font-weight:800;font-size:20px;text-shadow:0 2px 0 #000,0 0 6px rgba(0,0,0,.6);transform:translate(-50%,-50%);white-space:nowrap}
+#banner{position:absolute;left:0;right:0;top:34%;text-align:center;z-index:7;pointer-events:none;font-weight:800;font-size:clamp(28px,6vw,48px);text-shadow:0 3px 0 #000,0 0 20px rgba(255,179,170,.6);opacity:0;transition:opacity .3s}
+#banner small{display:block;font-size:16px;opacity:.85}
+#hurt{position:absolute;inset:0;pointer-events:none;z-index:3;box-shadow:inset 0 0 120px rgba(255,47,30,.85);opacity:0;transition:opacity .25s}
+/* Frost and snow while drawing an Ice spell slows time (updateChill). Under the drawing pad, cards and HUD. */
+#frost,#snow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;display:none}
+/* Tutorial tip: kept at the top so it never covers the move stick, drawing pad or cards.
+   Landscape: in the gap between the HP/MP bars and the top-right buttons. Portrait: under the HUD, over the room. */
+#tip{position:absolute;z-index:8;border:1.5px solid var(--cyan);border-radius:0;padding:7px 12px;font-weight:700;font-size:15px;line-height:1.3;pointer-events:none;text-align:center;
+  top:calc(8px + env(safe-area-inset-top));left:calc(env(safe-area-inset-left) + min(42vw,260px) + 26px);right:calc(env(safe-area-inset-right) + 168px)}
+@media (orientation:portrait){#tip{top:calc(118px + env(safe-area-inset-top));left:12px;right:12px;margin:0 auto;max-width:420px}}
+
+/* Screens */
+#screen{position:absolute;inset:0;z-index:10;background:radial-gradient(ellipse at 50% 0%,rgba(112,31,22,.75),rgba(27,11,10,.95));overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:calc(14px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left))}
+#screen.clear{background:linear-gradient(rgba(27,11,10,.2),rgba(27,11,10,.75))}
+.wrap{max-width:860px;margin:0 auto}
+h1{font-size:clamp(40px,9vw,64px);line-height:1.05;margin:0;font-weight:800;background:linear-gradient(#fff,#ffd9d3 45%,#f2a59c);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 #392625)}
+h1.logo{font-size:clamp(68px,min(19vw,30vh),136px);line-height:1;padding:.08em .06em .04em;margin-left:-.06em;filter:drop-shadow(0 3px 0 #392625) drop-shadow(0 0 16px rgba(214,13,0,.55))}
+h2{font-size:clamp(26px,5vw,36px);line-height:1.1;margin:4px 0 6px;font-weight:800}
+p{margin:6px 0 12px;max-width:62ch}
+.lead{font-size:19px;opacity:.9}
+.btn{--cut:var(--tips);--rim:#f2a59c;--face:linear-gradient(#70312d,#3d2625);display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:10px 28px;border:0;background:none;font-size:17px;filter:drop-shadow(0 3px 0 #1b0b0a)}
+.btn.gold{--rim:#ffd9d3;--face:linear-gradient(#d60d00 0 50%,#a32921 51%);color:#fff}
+.btn.ghost{--rim:#8c655e;--face:#2a1412}
+.btn:disabled{opacity:.45;cursor:default}
+.btn:focus-visible,.card:focus-visible,.node:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:12px 0}
+.card{text-align:left;border-radius:0;border:2px solid var(--edge);padding:12px 14px;display:grid;box-shadow:0 5px 12px rgba(0,0,0,.4);gap:6px;align-content:start;position:relative}
+.card .k{font-size:14px;font-weight:800;opacity:.7}
+.card .t{font-size:21px;font-weight:800;line-height:1.15}
+.card .d{font-size:16.5px;opacity:.9}
+.card canvas{width:72px;height:72px;justify-self:start}
+/* ---- Spell cards: upright 5:7 cards. Zones are fixed fractions of the card, text scales with its width (cqw) ---- */
+.deal{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:14px 0 20px}
+.spellc{--c:#c2aba3;--rar:#c9c0bc;display:block;width:100%;padding:0;border:0;background:none;text-align:center;color:#2a1412;filter:drop-shadow(0 7px 7px rgba(0,0,0,.55));transition:transform .12s}
+.spellc.r-uncommon{--rar:#e0564a}.spellc.r-rare{--rar:#f2a59c}.spellc.r-fusion{--rar:#ff907f}
+.spellc .in{position:relative;display:block;width:100%;aspect-ratio:5/7;container-type:inline-size}
+.spellc .in>span{position:absolute}
+.spellc .face{inset:0}
+.spellc .face svg{display:block;width:100%;height:100%;overflow:visible}
+.spellc .rim{fill:var(--rar)}.spellc .fill{fill:color-mix(in srgb,var(--c) 86%,#2a1412)}.spellc .paper{fill:var(--paper);stroke:#2a1412;stroke-opacity:.55;stroke-width:.6}
+.spellc .face.drawn{background:none center/100% 100% no-repeat}
+.spellc .gem{left:-4%;top:-3%;width:20%;height:17%;font-size:13cqw;z-index:1}
+.spellc .name{left:14%;right:6%;top:4.5%;height:10%;display:grid;place-items:center;font-size:9.5cqw;line-height:1;overflow:hidden}
+.spellc .art{left:7%;right:7%;top:16%;height:34%;overflow:hidden;border-radius:0;background:#1b0b0a}
+.spellc .art canvas,.spellc .art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.spellc .art canvas.gl{inset:auto 2% 4% auto;width:auto;height:46%;aspect-ratio:1;background:rgba(27,11,10,.85);border-radius:0}
+.spellc .try{position:absolute;left:2%;bottom:4%;padding:4px 9px;font-size:14px;line-height:1.2;color:#fff3ee;background:#70312d;border-radius:0;cursor:pointer}
+.spellc .tline{left:5%;right:5%;top:51%;height:6%;display:grid;grid-auto-flow:column;justify-content:center;align-items:center;white-space:pre;font-size:5.4cqw;line-height:1;color:color-mix(in srgb,var(--c) 45%,#2a1412)}
+.spellc .txt{left:8%;right:8%;top:58%;height:35%;overflow:hidden;font-size:8.6cqw;line-height:1.3;word-spacing:.08em}
+.spellc:not(.item) .txt{display:grid;align-content:center;white-space:pre-line}
+.spell:has(.price) .txt{height:22.5%}
+.spellc .txt .up{font-weight:400;color:#00756c}
+/* Spell cards: element colour all over, the shape to draw, the name, a strip with the effect; deck cards add the text on paper */
+.spell .fill{fill:var(--c)}.spellc .half{fill:none}.spell.r-fusion .half{fill:var(--c2)}
+.spell .paper{stroke:none}.inhand .paper{display:none}
+.spell.r-common{--rar:#1b0b0a}.spell.r-uncommon{--rar:#d60d00}.spell.r-rare,.spell.r-fusion{--rar:#ffd9d3}
+.spell .art{top:4%;height:38%;background:none}
+.spell .art canvas.gl{inset:0;margin:auto;width:auto;height:100%;background:none}
+.spell .art canvas.fx{display:none}
+.spell .name{left:4%;right:4%;top:42.5%;height:9.5%;font-size:11.5cqw;white-space:nowrap}
+.spell .strip{left:8%;right:8%;top:52.5%;height:10%;display:flex;justify-content:center;align-items:center;gap:7cqw;font-size:11.5cqw;line-height:1;color:#fff3ee;background:#2a1412}
+.strip span{display:flex;align-items:center;gap:2.5cqw;white-space:nowrap}
+.strip b{font-weight:400}
+.strip .ico{width:.85em;height:.85em}
+.spell .tline{top:63.5%;height:5.5%}
+.spell .txt{top:69%;height:24.5%}
+.inhand .art{top:9%;height:53%}
+.inhand .name{left:1.5%;right:1.5%;letter-spacing:0;top:62%;height:13%;font-size:14.5cqw}
+.inhand .strip{top:77%;height:16%;font-size:19cqw}
+.inhand .gem{width:32%;height:27%;left:-6%;top:-5%;font-size:25cqw}
+.inhand .tline,.inhand .txt{display:none}
+/* Room for the moving picture of what the spell does: shape on the left, effect on the right */
+@container (min-width:180px){
+  .spell .art canvas.gl{margin:auto auto 0 3%;height:86%}
+  .spell .art canvas.fx{display:block;inset:6% 1% auto auto;width:41%;height:88%;background:#1b0b0a}
+  .spell .art .try{left:auto;right:3%;bottom:8%}
+  .spell .name{font-size:9.5cqw}.spell .strip{font-size:9cqw}
+}
+.spellc .price{white-space:nowrap;--tip:7px;clip-path:var(--tips);left:50%;bottom:-3.5%;transform:translateX(-50%);padding:3px 14px;font-size:16px;line-height:1.2;color:var(--gold);background:#20100f}
+.spellc.cant{filter:brightness(.6) drop-shadow(0 5px 5px rgba(0,0,0,.5))}
+.spellc.gone .in{display:grid;place-items:center;border:2px dashed var(--line);border-radius:0;color:var(--ink);opacity:.5}
+button.spellc:focus-visible{outline:3px solid var(--cyan);outline-offset:5px}
+@media (hover:hover){button.spellc:not(.cant):hover{transform:translateY(-4px)}}
+/* Phones: three small upright cards with short text; a tap enlarges one (#zoom) */
+@media (max-width:699px),(max-height:519px){
+  .deal{gap:12px 11px;margin:12px 0 18px}
+  .deal .rar,.deal .try{display:none}
+  .deal .txt,.deal .item .txt{font-size:11.5cqw;line-height:1.16;left:6%;right:6%}
+  .deal .name{font-size:11.5cqw}.deal .tline{font-size:9cqw}
+  .deal .gem{width:24%;height:21%;font-size:17cqw}.deal .name{left:18%;right:4%}.deal .item .name{left:5%}
+  .deal .spell .name{left:4%;right:4%}.deal .spell .tline{display:none}.deal .spell .txt{top:64%;height:30%;left:7.5%;right:7.5%;font-size:11cqw}.deal .spell:has(.price) .txt{height:27.5%}.deal:has(.price){gap:20px 11px}.deal .price{bottom:-8%}
+  @media (max-width:359px){.deal .price{font-size:13px;bottom:-11%}}
+}
+@media (max-height:519px) and (min-width:560px){.deal{grid-template-columns:repeat(auto-fill,150px);justify-content:center;gap:16px}}
+.card.found{max-width:420px;margin-bottom:10px}
+.card.found,.page .card{grid-template-columns:auto 1fr;gap:1px 12px;padding:8px 12px}
+.card.found>:first-child,.page .card>:first-child{grid-row:1/4;align-self:center}
+/* Sideways phone: loot sits beside the heading so the three cards stay on screen */
+@media (max-height:519px) and (min-width:560px){.clear .card.found{float:right;clear:right;width:56%}.clear p+.card.found{margin-top:-84px}.clear .deal{clear:both}}
+.spellc .count{right:-3%;top:-2.5%;z-index:1;--tip:7px;clip-path:var(--tips);padding:3px 12px;font-size:16px;line-height:1.2;color:#fff;background:#a32921}
+/* Same corner on every screen */
+#deckbtn{position:absolute;z-index:11;right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom));min-height:46px;padding:8px 16px;--face:var(--paper);--rim:#a32921;color:var(--dark)}
+#deckbtn svg{width:22px;height:22px;stroke:#a32921;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#screen .wrap{padding-bottom:56px}
+#deck{position:fixed;inset:0;z-index:15;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;background:#332929;padding:calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left))}
+.deckhead{position:sticky;top:-12px;z-index:2;justify-content:space-between;padding:6px 0;background:#332929}
+#zoom{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:16px;background:rgba(19,5,5,.86);overflow:auto}
+#zoom .zin{display:grid;gap:18px;justify-items:center;width:100%}
+#zoom .spellc{width:min(300px,82vw,max(190px,calc((100vh - 130px - var(--kw,0)*52px)*5/7)))}
+#zoom .zside{display:grid;gap:10px;max-width:320px}
+#zoom .zside p{margin:0;font-size:16px;line-height:1.3}
+#zoom .zextra{color:#fff3ee}#zoom .zextra b{font-weight:400;color:var(--gold)}#zoom .zextra .kw{color:inherit}#zoom .zextra b.up{color:#7fe6dc}
+#zoom .row{justify-content:center}
+@media (max-height:519px) and (min-width:560px){
+  #zoom .zin{grid-template-columns:auto auto;justify-content:center;align-items:center;gap:26px}
+  #zoom .spellc{width:min(240px,calc((100vh - 48px)*5/7))}
+  #zoom .row{justify-content:flex-start}
+}
+/* ---- Item cards: potions, relics, runes and choices on the same card ---- */
+.item .art{background:color-mix(in srgb,var(--c) 26%,#fffaf6)}
+.item.dark .art{background:#1b0b0a}
+.item .art canvas.big{object-fit:contain}
+.item .pic .ico{width:auto;height:82%}.bottle .ico{width:1.1em!important;height:1.1em!important;margin:auto}
+.item .pic{position:absolute;inset:4%;display:flex;gap:6%;align-items:center;justify-content:center;font-size:24cqw;line-height:1;color:color-mix(in srgb,var(--c) 70%,var(--dark))}
+.item .pic .icon{width:auto!important;height:92%!important}
+.item .pic .bottle{height:100%;width:auto;aspect-ratio:40/52}
+.item .pic .bottle i{font-size:9cqw}
+.item .name{left:6%}
+.item .txt{font-size:8.6cqw;display:grid;align-content:start}
+.item{--rar:#2a1412}.item.on{--rar:#fff}.item.on .face{filter:drop-shadow(0 0 4px #fff) drop-shadow(0 0 10px var(--c))}
+.bottle{position:relative;display:block;width:44px;height:58px;color:#fff}
+.bottle svg{display:block;width:100%;height:100%}
+.bottle i{position:absolute;left:0;right:0;top:56%;font-style:normal;font-size:15px;line-height:1;text-align:center;text-shadow:0 1px 2px #000}
+/* Shaped items (SHAPES in game.js): the outline is an SVG, the zones move to fit it */
+.shaped .edge{fill:var(--paper);stroke:color-mix(in srgb,var(--c) 82%,var(--dark));stroke-width:3.5;stroke-linejoin:miter}
+.s-potion .tint{fill:color-mix(in srgb,var(--c) 30%,var(--paper))}
+.s-potion .cork{fill:#a5644e;stroke:#5d372a;stroke-width:2}
+.s-rune .edge{fill:#d5ccc7}.s-rune .crack{fill:none;stroke:#8f837d;stroke-width:1.5;stroke-linecap:round}
+.s-combo .edge{stroke:var(--edge);stroke-width:2.5}.s-combo .roll{fill:#c98f6a;stroke:#70312d;stroke-width:2}
+.shaped .name,.deal .shaped .name{left:9%;right:9%}
+.shaped .txt,.deal .shaped .txt{left:9%;right:9%}
+.s-potion .art,.s-relic .art{background:none}
+.s-potion .tline,.s-relic .tline{display:none}
+.s-potion .art{top:16%;height:20%}.s-potion .name{top:38%}.s-potion .txt{top:50%;height:41%}
+.s-relic .art{top:3.5%;height:44.500%;left:20%;right:20%}.s-relic .name{top:50%}.s-relic .txt{top:61%;height:32%}
+.s-relic .pic{inset:0}.s-relic .pic .icon{height:100%!important}
+.s-rune .art{top:11%;height:31%;left:24%;right:24%;clip-path:var(--hex)}.s-rune .name{top:43%}.s-rune .tline{top:53%}.s-rune .txt{top:60%;height:33%}
+.s-combo .name{top:11%}.s-combo .art{top:22%;height:25%;left:14%;right:14%}.s-combo .tline{top:49%}.s-combo .txt{top:56%;height:32%;left:12%;right:12%}
+.deal .s-combo .txt{left:11%;right:11%}
+.shelf{margin:14px 0 0;font-size:20px;font-weight:800;line-height:1.1}
+.shelf+.deal{margin-top:10px}
+.flame{font-size:30px;line-height:1}
+button.found{width:100%}
+.svc:disabled{opacity:.55}
+/* Keywords */
+.kw{font-style:normal;color:#b01200;text-decoration:underline dotted 1px;text-underline-offset:.16em}
+.kws{display:grid;gap:5px;text-align:left}
+.kws div{padding:5px 10px;border-radius:0;background:#fffaf6;color:var(--dark);border:1.5px solid var(--edge);font-size:16px;line-height:1.35}
+.kws b{color:#b01200;margin-right:3px}
+#kwtip{position:fixed;z-index:19;width:230px;pointer-events:none;filter:drop-shadow(0 4px 8px rgba(0,0,0,.6))}
+#peek .kws{margin-top:4px}#peek .kws div{padding:3px 7px;font-size:13.5px;line-height:1.2}
+@media (max-height:519px){#peek .card canvas{display:none}}
+/* ---- Paper: every sheet of text ---- */
+.page,.card,#practice .pcard,.bossline,.relic,#tip,#rot{background:var(--paper);color:var(--dark)}
+.page{border:2px solid var(--edge);border-radius:0;padding:12px 16px;margin:0 0 12px;box-shadow:0 5px 12px rgba(0,0,0,.45)}
+.page h2,.page h3{margin:0 0 4px;line-height:1.1}.page h3{font-size:21px;font-weight:800;color:#a32921}
+.page p{margin:4px 0}.page ul{margin:0;padding-left:18px;font-size:16.5px;line-height:1.35}
+.page b,.page .stats b{color:#a32921}.page .stats{margin:6px 0 2px}
+.page .card{background:#fffaf6}
+.cards .page{margin:0}
+.carving{width:110px;height:110px;border-radius:0;background:#1b0b0a}
+#pzmsg{font-size:16px}
+.icon{width:44px;height:44px}
+.stats{display:flex;flex-wrap:wrap;gap:8px 18px;font-weight:700;margin:8px 0 14px}
+.stats b{color:var(--gold)}
+#mapwrap{position:relative;margin:8px auto 0;max-width:520px}
+#mapwrap svg{display:block;width:100%;height:auto}
+.node{cursor:default}
+.node.can{cursor:pointer}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:15px;font-weight:700;opacity:.85;justify-content:center;margin-top:6px}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend svg{width:26px;height:26px}
+.relics{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.relic{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 4px;border-radius:0;font-size:15px;font-weight:700}
+.puzzle{width:min(80vw,300px);height:min(80vw,300px);border-radius:0;border:2px dashed var(--cyan);background:#1b0b0a;touch-action:none;display:block}
+.credits{font-size:14.5px;opacity:.7;margin-top:18px}
+.credits a{color:var(--cyan)}
+#rot{position:absolute;top:calc(60px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:9;border-radius:0;padding:6px 12px;font-size:15px;font-weight:700;pointer-events:none;opacity:.9}
+@media (orientation:portrait){#joyzone{width:44%;top:52%}#padzone{width:56%;top:52%}#joy{left:86px;bottom:112px}#joyzone .zhint{bottom:auto;top:10px}
+  .potb{width:42px;height:42px}#potions{left:10px;bottom:calc(48% + 8px);transform:none;flex-direction:row}
+  #hand{left:10px;right:8px;gap:7px}.hc{flex:1 1 0;max-width:84px}#peek{--handh:calc(27vw + 32px)}}
+@media (orientation:landscape) and (min-height:600px){.hc{flex-basis:96px}.hc.next{flex-basis:60px}#peek{--handh:160px}}
+@media (prefers-reduced-motion:reduce){.bar i,#banner,#padmsg,.hc{transition:none}.hc.enter{animation:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <canvas id="frost" aria-hidden="true"></canvas><canvas id="snow" aria-hidden="true"></canvas>
+  <div id="hurt"></div>
+  <div id="hud" class="hidden">
+    <div>
+      <div id="bars">
+        <div class="bar" id="hpbar"><i></i><s></s><b></b></div>
+        <div id="mpgems" aria-label="MP"><b></b><div></div></div>
+        <div class="bar hidden" id="superbar"><i></i><b></b></div>
+      </div>
+      <div id="meta"><span id="gold"></span><span id="floor"></span><span id="blockpill" class="hidden"></span><span id="chargepill" class="hidden"></span></div>
+      <div id="prime" class="hidden"></div>
+    </div>
+    <div id="hudbtns">
+      <button class="ib" id="deckhud" aria-label="Your deck"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="11" height="15" rx="2"/><path d="M6 6.5L4.6 7a1.6 1.6 0 0 0-1 2l3.6 10.6a1.6 1.6 0 0 0 2 1L13 19.4"/></svg></button>
+      <button class="ib" id="sndbtn" aria-label="Sound on or off"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="sndwave" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></button>
+      <button class="ib" id="menubtn" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+    </div>
+  </div>
+  <div id="bossbar" class="hidden"><span id="bossname"></span><div class="bar"><i></i><u></u><u></u></div></div>
+  <div id="joyzone" class="hidden"><div id="joy"><div id="knob"></div></div><div class="zhint">Move</div></div>
+  <div id="padzone" class="hidden"><canvas id="pad"></canvas><div id="padmsg"></div><div id="peek" class="hidden"></div><div class="zhint">Swipe to slash, draw glyphs to cast</div></div>
+  <div id="hand" class="hidden"></div><div id="potions" class="hidden"></div>
+  <div id="nums"></div>
+  <div id="banner"></div>
+  <button class="btn hidden" id="deckbtn"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="11" height="15" rx="2"/><path d="M6 6.5L4.6 7a1.6 1.6 0 0 0-1 2l3.6 10.6a1.6 1.6 0 0 0 2 1L13 19.4"/></svg>Deck <b></b></button>
+  <div id="deck" class="hidden"></div><div id="kwtip" class="hidden"></div><div id="zoom" class="hidden"></div><div id="practice" class="hidden"></div><div id="tip" class="hidden"></div>
+  <div id="rot" class="hidden">Turn your phone sideways for more room</div>
+  <div id="screen"><div class="wrap"><h1 class="logo">Spellbound</h1><p class="lead">Loading the magic…</p></div></div>
+</div>
+<script type="importmap">{"imports":{"three":"./app/vendor/three.module.min.js"}}</script>
+<script type="module" src="game.js"></script>
+</body>
+</html>
