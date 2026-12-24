@@ -433,12 +433,18 @@ function recipeCost(R, H) {
     if (arg) cost += 0.45 * Math.max(0, shapeDists(got.s)[arg] - 0.6);
     if (k === 'ring') cost += 0.6 * Math.max(0, shapeDists(got.s).circle - 0.8);
   }
-  return cost + 0.9 * (miss + left.length)
+  return { cost: cost + 0.9 * left.length, miss };
 }
 function recognizeRecipes(strokes, names) {
   const hyps = parseMarks(strokes), out = {};
   if (!hyps.length) return out;
-  for (const n of names) { const R = RECIPES[n]; let best = Infinity; for (const H of hyps) best = Math.min(best, recipeCost(R, H)); out[n] = best; }
+  // A card needs ALL its strokes: a reading with a missing mark doesn't count. It is kept aside
+  // (partial) so the pad can say "1 more stroke" instead of casting the base shape's card.
+  for (const n of names) {
+    const R = RECIPES[n]; let best = Infinity;
+    for (const H of hyps) { const c = recipeCost(R, H); if (!c.miss) best = Math.min(best, c.cost); else if (!(out.__partial?.cost <= c.cost)) out.__partial = { name: n, cost: c.cost, miss: c.miss }; }
+    out[n] = best;
+  }
   return out;
 }
 
@@ -512,7 +518,19 @@ export function isSlash(strokes) {
 
 // allowed: optional list of spell names to match against (the player's hand). With a list,
 // the closest allowed spell is cast as long as the drawing is recognizable.
+// Strokes drawn end to start that together close a shape (a triangle or square drawn with a
+// lifted finger) are joined, so lifting doesn't add a stroke. Open chains (a whip's tail) stay apart.
+function joinClosed(strokes) {
+  if (strokes.length < 2 || strokes.some(s => s.length < 2)) return strokes;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const s of strokes) for (const p of s) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  const tol = Math.hypot(x1 - x0, y1 - y0) * 0.14, near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < tol;
+  for (let i = 1; i < strokes.length; i++) if (!near(strokes[i - 1][strokes[i - 1].length - 1], strokes[i][0])) return strokes;
+  if (!near(strokes[strokes.length - 1][strokes[strokes.length - 1].length - 1], strokes[0][0])) return strokes;
+  return [strokes.flat()];
+}
 export function recognize(strokes, allowed) {
+  strokes = joinClosed(strokes);
   const ok = n => !allowed || allowed.includes(n);
   // Dots (taps) next to a circle make Orbiting Blades.
   if (strokes.length >= 3) {
@@ -571,13 +589,17 @@ export function recognize(strokes, allowed) {
     }
   }
   // Element cards are scored by base shape + marks; this replaces any legacy score for them.
-  Object.assign(scores, recognizeRecipes(strokes, Object.keys(RECIPES).filter(ok)));
+  const rec = recognizeRecipes(strokes, Object.keys(RECIPES).filter(ok)), partial = rec.__partial; delete rec.__partial;
+  Object.assign(scores, rec);
   const ranked = Object.entries(scores).filter(([, d]) => d < Infinity).sort((a, b) => a[1] - b[1]);
-  if (!ranked.length) return null;
+  // A multi-stroke card whose strokes are only partly drawn: say how many are missing.
+  const more = partial && (!ranked.length || partial.cost < ranked[0][1]) && partial.cost <= 2.4 ? { name: partial.name, dist: partial.cost, ok: false, more: partial.miss, grade: 'rough', ranked } : null;
+  if (!ranked.length) return more;
   const [name, dist] = ranked[0];
   const limit = STRICTNESS[name];
   // Loose acceptance, graded: a rough drawing still casts (weaker), a clean one is normal, a near-perfect one crits.
   const rough = allowed ? Math.min(limit * 1.9, 2.8) : Math.min(limit * 1.35, 2.15);
+  if (more && !(dist <= rough)) return more;
   // Some shapes are naturally easier to draw cleanly (a circle) than others (a wave), so the
   // perfect/good thresholds are scaled per shape to give every element a similar crit rate.
   const gl = limit * (GRADE_EASE[RECIPES[name]?.base] ?? GRADE_EASE[name] ?? 1);

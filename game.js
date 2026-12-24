@@ -234,12 +234,12 @@ const ECARDS = {
   // Neutral basic attack, in every starter deck. Matched by its own template (no recipe).
   strike: { el: 'neutral', rar: 'starter', name: 'Magic Bolt', cost: 1, noRecipe: true, how: 'A V shape', look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 2 + L }), line: s => `Deal ${r0(s.dmg)}.`, fx: (s, t) => { sfx('zap'); fly('neutral', t, { w: 2.1, hit: e => hurtEnemy(e, s.dmg, '#f0e6e2', 0, 0, 'zap!') }); } },
   // Arcane
-  missile: { el: 'arcane', rar: 'starter', name: 'Arcane Missile', cost: 2, noRecipe: true, how: 'A ^ shape, like an arrowhead pointing up', look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 1, n: 4 + L }), line: s => `${s.n} homing bolts. Each deals ${r0(s.dmg)}.`, fx: s => { const at = P.placeAt; for (let i = 0; i < s.n; i++) setTimeout(() => { if (state === 'room') missileAt(s.dmg, at || nearestEnemy(P.x, P.z, 15) || { x: P.x + P.fx * 9, z: P.z + P.fz * 9 }); }, i * 120); } },
+  missile: { el: 'arcane', rar: 'starter', name: 'Arcane Missile', cost: 2, noRecipe: true, how: 'A ^ shape, like an arrowhead pointing up', look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 1, n: 4 + L }), line: s => `${s.n} homing bolts. Each deals ${r0(s.dmg)}.`, fx: s => { const foe = P.foe && !P.foe.dead ? P.foe : nearestEnemy(P.x, P.z, 30); for (let i = 0; i < s.n; i++) setTimeout(() => { if (state === 'room') missileAt(s.dmg, foe || { x: P.x + P.fx * 9, z: P.z + P.fz * 9 }); }, i * 120); } },
   wardinsight: { el: 'arcane', rar: 'common', name: 'Ward of Insight', cost: 2, base: 'square', marks: ['curl'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 11 + L * 3 }), line: s => `Block ${s.block}. Draw 1 card.`, fx: s => { addBlock(s.block, 4); drawExtra(); } },
   spiked: { el: 'arcane', rar: 'common', name: 'Spiked Ward', cost: 2, base: 'square', marks: ['dot'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 8 + L * 3, thorns: 2 + L }), line: s => `Block ${s.block}. Attackers take ${s.thorns}.`, fx: s => { addBlock(s.block, 4); wardMods({ thorns: s.thorns }); } },
   shell: { el: 'arcane', rar: 'common', name: 'Mana Shell', cost: 2, base: 'square', marks: ['check'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 7 + L * 3, mp: 1 + L }), line: s => `Block ${s.block}. +${s.mp} MP.`, fx: s => { addBlock(s.block, 4); refund(s.mp); } },
-  repulse: { el: 'arcane', rar: 'common', name: 'Repulse', cost: 2, base: 'square', marks: ['tail'], look: 'ward', aim: 'self', r: 5, st: L => ({ block: 4 + L * 2, dmg: 1 }), line: s => `Block ${s.block}. Throw nearby enemies back.`, fx: s => { addBlock(s.block, 3); const [cx, cz] = P.placeAt ? [P.placeAt.x, P.placeAt.z] : [P.x, P.z]; ringFx(cx, cz, 5, '#3d97f0', 0.5); for (const e of within(cx, cz, 5)) { const dx = e.x - cx, dz = e.z - cz, d = Math.hypot(dx, dz) || 1; hurtEnemy(e, s.dmg, '#3d97f0', dx / d * 22, dz / d * 22); } } },
-  slam: { el: 'arcane', rar: 'uncommon', name: 'Ward Slam', cost: 3, base: 'square', marks: ['xin'], look: 'frost', aim: 'self', r: 4, st: L => ({ mul: 0.5 + L * 0.2 }), line: s => `Deal ${Math.round(s.mul * 100)}% of your Block around you.`, fx: s => { const d = Math.max(1, (P.ward > 0 ? P.block : 0) * s.mul); shake(0.2, 0.2); sfx('boom'); const [cx, cz] = P.placeAt ? [P.placeAt.x, P.placeAt.z] : [P.x, P.z]; ringFx(cx, cz, 4, '#3d97f0', 0.5); for (const e of within(cx, cz, 4)) hurtEnemy(e, d, '#3d97f0'); } },
+  repulse: { el: 'arcane', rar: 'common', name: 'Repulse', cost: 2, base: 'square', marks: ['tail'], look: 'ward', aim: 'self', r: 5, st: L => ({ block: 4 + L * 2, dmg: 1 }), line: s => `Block ${s.block}. Throw nearby enemies back.`, fx: s => { addBlock(s.block, 3); const [cx, cz] = [P.x, P.z]; ringFx(cx, cz, 5, '#3d97f0', 0.5); for (const e of within(cx, cz, 5)) { const dx = e.x - cx, dz = e.z - cz, d = Math.hypot(dx, dz) || 1; hurtEnemy(e, s.dmg, '#3d97f0', dx / d * 22, dz / d * 22); } } },
+  slam: { el: 'arcane', rar: 'uncommon', name: 'Ward Slam', cost: 3, base: 'square', marks: ['xin'], look: 'frost', aim: 'self', r: 4, st: L => ({ mul: 0.5 + L * 0.2 }), line: s => `Deal ${Math.round(s.mul * 100)}% of your Block around you.`, fx: s => { const d = Math.max(1, (P.ward > 0 ? P.block : 0) * s.mul); shake(0.2, 0.2); sfx('boom'); const [cx, cz] = [P.x, P.z]; ringFx(cx, cz, 4, '#3d97f0', 0.5); for (const e of within(cx, cz, 4)) hurtEnemy(e, d, '#3d97f0'); } },
   fortress: { el: 'arcane', rar: 'uncommon', name: 'Fortress', cost: 4, base: 'square', marks: ['inner:square'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 20 + L * 5 }), line: s => `Block ${s.block} for 20 s.`, fx: s => addBlock(s.block, 20) },
   mirror: { el: 'arcane', rar: 'rare', name: 'Mirror Ward', cost: 4, base: 'square', marks: ['ring'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 5 + L * 3, time: 4 + L * 1.5 }), line: s => `Block ${s.block}. Reflect shots for ${s.time} s.`, fx: s => { addBlock(s.block, s.time); P.mirrorT = s.time; } },
   // Nature
@@ -907,12 +907,10 @@ function updateFlights(dt) {
     f.x += f.vx * f.speed * dt; f.z += f.vz * f.speed * dt;
     for (const o of room.obs) {
       const ox = f.x - o.x, oz = f.z - o.z, d = Math.hypot(ox, oz) || 0.01;
-      if (f.seek) { // homing: slides around the pillar, on the side it is already on
-        const m = o.r + 0.3; if (d >= m) continue;
-        const side = ox * f.vz - oz * f.vx < 0 ? 1 : -1, a = Math.atan2(oz, ox) + side * f.speed * dt / m;
-        f.x = o.x + Math.cos(a) * m; f.z = o.z + Math.sin(a) * m;
-      } else if (d < o.r) { f.dead = true; blockFx(f.x, f.z, lookOf(f.el).tint); break; }
+      if (d < o.r) { f.dead = true; blockFx(f.x, f.z, lookOf(f.el).tint); break; } // homing shots too: cover is cover
     }
+    if (!f.dead && (Math.abs(f.x) > RW / 2 || Math.abs(f.z) > RH / 2)) { f.dead = true; blockFx(clamp(f.x, -RW / 2, RW / 2), clamp(f.z, -RH / 2, RH / 2), lookOf(f.el).tint); }
+    if (f.dead) continue;
     emit(f.x, 1, f.z, { n: 1, color: lookOf(f.el).tint, speed: 0.5, up: 0.4, life: 0.25, size: 0.28, grav: 0 });
   }
   flights = flights.filter(f => !f.dead);
@@ -1322,7 +1320,8 @@ const P = { x: 0, z: 7, fx: 0, fz: -1, speed: 5.4, inv: 0, ward: 0, block: 0, sl
 let enemies = [], shots = [], bolts = [], zones = [], allies = [];
 
 function spawnEnemy(type, x, z) {
-  const def = ENEMIES[type], scale = 1 + run.floor * 0.11;
+  const def = ENEMIES[type]; ({ x, z } = freeSpot(x, z, def.r)); // never inside a pillar or crate
+  const scale = 1 + run.floor * 0.11;
   const model = BOSS_MODELS[type] ? BOSS_MODELS[type]() : ROSTER_MODELS[type] ? ROSTER_MODELS[type]() : type === 'slime' ? makeSlime(run.floor >= 4 ? 0xfe7a68 : 0x00d6c7) : type === 'imp' ? makeImp() : type === 'wisp' ? makeWisp() : type === 'shield' ? makeKnight(true) : type === 'knight' ? makeKnight() : makeWitch();
   model.g.position.set(x, 0, z);
   scene.add(model.g);
@@ -1353,6 +1352,18 @@ function encounter(kind, row) {
   return rosterWaves(row);
 }
 
+// The free spot nearest to (x, z) for something of radius r: not inside a pillar or crate, not in a wall.
+// Rings search outward, starting on the side facing the hero, so it stays on the side they can walk to.
+function freeSpot(x, z, r) {
+  const ok = (px, pz) => Math.abs(px) < RW / 2 - r - 0.3 && Math.abs(pz) < RH / 2 - r - 0.3 && room.obs.every(b => Math.hypot(px - b.x, pz - b.z) > b.r + r + 0.25);
+  if (ok(x, z)) return { x, z };
+  const a0 = Math.atan2(P.z - z, P.x - x);
+  for (let d = 0.5; d < 12; d += 0.5) for (let k = 0; k < 24; k++) {
+    const a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 12, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+    if (ok(px, pz)) return { x: px, z: pz };
+  }
+  return { x, z };
+}
 function collide(o, r) {
   o.x = clamp(o.x, -RW / 2 + r, RW / 2 - r);
   const doorGap = room && room.doorOpen && Math.abs(o.x) < 1.6;
@@ -1609,7 +1620,6 @@ function cast(name, grade = 'good', lvl) {
   if (s.dmg) s.dmg *= power;
   shapeStats(s, mod, sp);
   if (sp.el === 'ice') for (const k of ['freeze', 'time', 'root']) if (s[k]) s[k] *= mod.pow;
-  if (mod.place) P.placeAt = mod.place; else P.placeAt = null;
   if (mod.note) setTimeout(() => num(P.x, 3.2, P.z, mod.note, sp.color), 80);
   if (s.dmg && !sp.support) {
     if (P.empower > 0) { s.dmg *= 1.6; P.empower--; num(P.x, 2.6, P.z, 'Empowered!', '#ffae93'); }
@@ -1728,7 +1738,7 @@ function cast(name, grade = 'good', lvl) {
   }
   if (sp.support) supportEffect(name, s, grade);
   if (ECARDS[name]) { if (s.block) s.block = Math.round(s.block * power); ECARDS[name].fx(s, target, grade, plan); }
-  if (sp.el === 'arcane' && P.placeAt && (s.block || name === 'ward')) placeSigil(P.placeAt.x, P.placeAt.z, 1 + (lvl > 1 ? 0.5 : 0));
+  if (sp.el === 'arcane' && s.block) placeSigil(P.x, P.z, 1 + (lvl > 1 ? 0.5 : 0)); // around you
   if (sp.el === 'nature') growPlant(name);
   if (sp.el === 'lightning' && name !== 'overload') P.charge = Math.min(5, (P.charge || 0) + 1);
   if (name === 'drain') {
@@ -1811,9 +1821,14 @@ class DrawSurface {
     this.cur = [this.pt(e)]; this.strokes.push(this.cur);
   }
   move(e) {
-    if (e.pointerId !== this.id) return;
+    if (e.pointerId !== this.id || this.dropped) return;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ev of evs) { const p = this.pt(ev), l = this.cur[this.cur.length - 1]; if (this.opts.mask?.(p)) continue; if (Math.hypot(p.x - l.x, p.y - l.y) > 2.5) this.cur.push(p); }
+    if (this.opts.cancelTop) { // pull the finger out through the top edge to drop the whole drawing
+      const y = this.pt(e).y;
+      this.el.classList.toggle('cnear', y < 22 && y >= -CANCEL_PAST); this.el.classList.toggle('cpast', y < 0);
+      if (y < -CANCEL_PAST) { this.drop(); return; }
+    }
     const now = performance.now();
     if (this.opts.onDraft && now - (this.draftT || 0) > 110 && this.strokes.reduce((a, st) => a + st.length, 0) > 12) { this.draftT = now; this.draft = this.opts.onDraft(this.strokes); }
   }
@@ -1826,8 +1841,17 @@ class DrawSurface {
   drawing() { return this.id !== null || this.strokes.length > 0 || performance.now() - (this.upT || -1e4) < 400; }
   // Drops the stroke in progress (used when a long-press opens a card).
   cancel() { if (this.id !== null) { try { this.el.releasePointerCapture(this.id); } catch { } } this.id = null; this.cur = null; this.strokes = []; this.draft = null; this.slashFirst = false; clearTimeout(this.timer); this.opts.onDraft?.(null); }
+  // Swipe-out cancel: the drawing breaks apart upward; no cast, no slash, no MP; the aim lock lets go.
+  drop() {
+    const strokes = this.strokes.filter(st => st.length > 1);
+    if (strokes.length) this.fading.push({ strokes, color: '#ffb3aa', t: 0, life: 0.45, up: true });
+    this.dropped = true; this.cur = null; this.strokes = []; this.draft = null; this.slashFirst = false; clearTimeout(this.timer);
+    this.el.classList.remove('cnear', 'cpast'); this.opts.onDraft?.(null); this.opts.onCancel?.();
+  }
   up(e) {
     if (e.pointerId !== this.id) return;
+    if (this.opts.cancelTop) this.el.classList.remove('cnear', 'cpast');
+    if (this.dropped) { this.dropped = false; this.id = null; this.upT = performance.now(); return; }
     this.id = null; this.upT = performance.now();
     this.drawMs = (this.drawMs || 0) + (performance.now() - (this.strokeT || performance.now()));
     const strokes = this.strokes;
@@ -1893,6 +1917,10 @@ class DrawSurface {
       if (f.template) {
         const s = Math.max(f.bb.w, f.bb.h, 80) * (1 + k * 0.25), cx = f.bb.x + f.bb.w / 2, cy = f.bb.y + f.bb.h / 2;
         line(f.template.map(st => st.map(([x, y]) => ({ x: cx + (x - 0.5) * s, y: cy + (y - 0.5) * s }))), f.color, 1 - k);
+      } else if (f.up) { // cancelled: the ink breaks into pieces that float up and fade
+        const bits = [];
+        f.strokes.forEach((st, si) => { for (let i = 0; i < st.length - 1; i += 4) { const j = (i / 4 + si * 3) % 5, dy = -k * (40 + j * 14), dx = (j - 2) * k * 5; bits.push(st.slice(i, i + 5).map(p => ({ x: p.x + dx, y: p.y + dy }))); } });
+        line(bits, f.color, (1 - k) * 0.9);
       } else line(f.strokes, f.color, 1 - k, f.shake ? Math.sin(k * 40) * 6 * (1 - k) : 0);
     }
   }
@@ -1908,8 +1936,11 @@ function superMatches(strokes, res) {
   return d < 1.6 && (!res || !res.ok || d < res.dist + 0.3);
 }
 const glyphDelay = () => has('quill') ? 220 : 380;
+const CANCEL_PAST = 30; // px above the pad's top edge that cancel a drawing (a tall shape that overshoots a little is kept)
 const pad = new DrawSurface($('padzone'), $('pad'), {
   delay: glyphDelay,
+  cancelTop: true,
+  onCancel: () => padMsg('Cancelled', '', '#ffb3aa'),
   mask: p => inkMask(p), // Ink Sprite smudges swallow stroke points
   // Only spells in your hand (not hexes, not recharging) are candidates.
   allowed: () => { const l0 = hand ? [...new Set(hand.slots.filter(c => c && c.name !== 'hex' && c.cool <= 0).map(c => c.name))] : []; const l = bigIncoming() && run.spells.ward && !l0.includes('ward') ? [...l0, 'ward'] : l0; return l.length ? l : ['__none__']; },
@@ -1930,6 +1961,7 @@ const pad = new DrawSurface($('padzone'), $('pad'), {
     // Your own super sigil, once the gold meter is full.
     if (superMatches(strokes, res)) { castSuper(); return { ok: true, name: 'super' }; }
     if (!res) { padMsg('The glyph fizzled', 'No spell in your hand to cast', '#fe8e7d'); sfx('fail'); return null; }
+    if (!res.ok && res.more) { const n = canonical(res.name).length; padMsg(`${res.more} more stroke${res.more > 1 ? 's' : ''}`, `${SPELLS[res.name].name} has ${n} strokes`, '#fe8e7d'); sfx('fail'); return res; }
     if (!res.ok) { padMsg('The glyph fizzled', 'It did not look like any spell in your hand', '#fe8e7d'); sfx('fail'); return res; }
     // A room-wide attack is coming: a drawing that is close enough to a square counts as Ward.
     let r = P.inkT > 0 ? { ...res, grade: 'perfect' } : res;
@@ -2044,7 +2076,7 @@ function supportEffect(name, s, grade) {
 }
 
 // ---------- how you draw matters (feature item 28) ----------
-// Fire: size. Lightning: speed. Ice: calm (slow). Arcane: where on the pad = where in the room.
+// Fire: size. Lightning: speed. Ice: calm (slow). Arcane: none yet (Redmofu will choose one).
 let drawMeta = null;
 const lerp = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
 function drawMod(name) { const m = drawMeta; drawMeta = null; return modFor(name, m); }
@@ -2055,7 +2087,6 @@ function modFor(name, m) {
   if (el === 'fire') { const t = (size - 0.3) / 0.75; out.pow = lerp(0.7, 1.6, t); out.area = lerp(0.75, 1.5, t); out.cost = lerp(0.7, 1.5, t); out.note = out.pow > 1.25 ? `Huge: ${Math.round(out.pow * 100)}%` : out.pow < 0.85 ? `Small: ${Math.round(out.pow * 100)}%` : ''; }
   if (el === 'lightning') { const t = (speed - 1.5) / 4.5; out.pow = lerp(0.75, 1.5, t); out.chains = speed > 5 ? 2 : speed > 3.5 ? 1 : 0; out.note = out.pow > 1.2 ? `Fast! ${Math.round(out.pow * 100)}%${out.chains ? ` +${out.chains} jumps` : ''}` : out.pow < 0.9 ? `Slow: ${Math.round(out.pow * 100)}%` : ''; }
   if (el === 'ice') { const t = (speed - 1) / 4; out.pow = lerp(1.5, 0.75, t); out.note = out.pow > 1.2 ? `Calm: ${Math.round(out.pow * 100)}%` : out.pow < 0.9 ? `Rushed: ${Math.round(out.pow * 100)}%` : ''; }
-  if (el === 'arcane') { const u = (m.bb.x + m.bb.w / 2) / m.w, v = (m.bb.y + m.bb.h / 2) / m.h; out.place = { x: (u - 0.5) * (RW - 2), z: (v - 0.5) * (RH - 2) }; }
   return out;
 }
 // Stat changes that come from how the glyph was drawn, other than damage.
@@ -2063,8 +2094,8 @@ function shapeStats(s, mod, sp) {
   if (mod.area !== 1) for (const k of ['splash', 'radius']) if (s[k]) s[k] *= mod.area;
   if (mod.chains) { if (s.chains) s.chains += mod.chains; if (s.n && sp.el === 'lightning') s.n += mod.chains; }
 }
-// Arcane missile flying to a spot on the map, hitting the enemy nearest to it.
-const missileTarget = (at, gone) => nearestEnemy(at.x, at.z, 6, gone) || nearestEnemy(P.x, P.z, 30, gone);
+// Arcane Missile homes in on the marked enemy (not where you draw); if it falls, on the enemy nearest to it.
+const missileTarget = (at, gone) => (enemies.includes(at) && !at.dead && !gone?.has(at) ? at : null) || nearestEnemy(at.x, at.z, 30, gone) || nearestEnemy(P.x, P.z, 30, gone);
 function missileAt(dmg, at) {
   sfx('zap');
   fly('arcane', missileTarget(at), {
@@ -2072,7 +2103,7 @@ function missileAt(dmg, at) {
     hit: e => hurtEnemy(e, dmg, '#3d97f0'), miss: () => ringFx(at.x, at.z, 1, '#3d97f0', 0.3),
   });
 }
-// Arcane block cards also leave a sigil trap where you drew them.
+// Arcane block cards also leave a sigil trap around you.
 function placeSigil(x, z, dmg) {
   const m = new THREE.Mesh(G.ring, add('#3d97f0', 0.8)); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.09, z); m.scale.setScalar(2); scene.add(m);
   zones.push({ kind: 'sigil', x, z, r: 2, t: 0, life: 5, tick: 0, dmg, meshes: [m] });
@@ -2250,14 +2281,15 @@ function spellPlan(name, s, mod, pk) {
     }
     return out;
   }
-  const at = mod.place || P;
+  const at = P;
   switch (name) {
-    case 'missile': { // homing: seeks from where you draw, moving on when an enemy falls
-      const hp = new Map(), gone = new Set();
-      if (mod.place) out.spots.push({ x: at.x, z: at.z, r: 1.2 });
-      for (let i = 0; i < s.n; i++) {
-        const e = mod.place ? missileTarget(at, gone) : nearestEnemy(P.x, P.z, 15, gone);
+    case 'missile': { // homing on the marked enemy, moving on to the nearest one when it falls
+      const hp = new Map(), gone = new Set(), foe = P.foe && !P.foe.dead ? P.foe : nearestEnemy(P.x, P.z, 30);
+      if (foe) { const [dx, dz] = aimDir(foe), d = Math.hypot(foe.x - P.x, foe.z - P.z); out.lane = { dx, dz, width: 0.5, len: rayStop(P.x, P.z, dx, dz, d) }; }
+      for (let i = 0; foe && i < s.n; i++) {
+        const e = missileTarget(foe, gone);
         if (!e) break;
+        if (!aimPoint(e)) { out.target ||= e; break; } // they burst on a pillar or crate in the way
         out.target ||= e; out.hits.add(e);
         hp.set(e, (hp.get(e) ?? e.hp) - s.dmg); if (hp.get(e) <= 0) gone.add(e);
       }
@@ -2274,14 +2306,14 @@ function spellPlan(name, s, mod, pk) {
     case 'frost': spot(P.x, P.z, s.radius * (rune('frost') === 'wide' ? 1.6 : 1)); if (pk === 'totem>frost') for (const al of allies) if (al.kind === 'totem') spot(al.x, al.z, s.radius); return out;
     case 'ward': case 'blizzard': spot(P.x, P.z, s.radius); return out;
     case 'coldsnap': case 'insight': case 'shatter': case 'frostbloom': spot(P.x, P.z, ec.r); return out;
-    case 'repulse': case 'slam': spot(at.x, at.z, ec.r); if (name === 'repulse' && mod.place) hit(within(at.x, at.z, 2)); return out;
+    case 'repulse': case 'slam': spot(at.x, at.z, ec.r); return out;
     case 'drain': out.spots.push({ x: P.x, z: P.z, r: s.range }); hit(alive.map(e => [Math.hypot(e.x - P.x, e.z - P.z), e]).filter(([d]) => d < s.range).sort((p, q) => p[0] - q[0]).slice(0, s.targets).map(([, e]) => e)); return out;
     case 'storm': case 'overgrowth': case 'super': hit(alive); return out;
     case 'overload': alive.forEach(e => (alive.length === 1 ? out.hits : out.maybe).add(e)); return out; // random strikes
     case 'combust': for (const e of alive) if (e.burn > 0) { out.spots.push({ x: e.x, z: e.z, r: 1.8 }); hit(within(e.x, e.z, 1.8)); } return out;
     case 'totem': case 'rod': case 'sentinel': case 'stormseed': out.spots.push({ x: P.x + P.fx * 1.2, z: P.z + P.fz * 1.2, r: s.range || 1.4 }); return out;
   }
-  if (mod.place && s.block) spot(at.x, at.z, 2); // arcane wards leave a sigil trap where you drew them
+  if (SPELLS[name]?.el === 'arcane' && s.block) spot(at.x, at.z, 2); // arcane wards leave a sigil trap around you
   else out.spots.push({ x: P.x, z: P.z, r: 1.4 });
   return out;
 }
@@ -2649,8 +2681,17 @@ function drawGlyph(cv, name, guides = true, ink = null) {
   g.clearRect(0, 0, w, h); g.lineCap = g.lineJoin = 'round';
   const col = ink || SPELLS[name].color;
   const strokes = name === 'slash' ? [[[0.15, 0.85], [0.85, 0.15]]] : canonical(name);
+  // Multi-stroke cards: every stroke after the first is drawn in a second tone (bone white; on
+  // the solid ink cards white with a dark edge), so the separate parts stand out even on the
+  // small hand cards.
+  const multi = strokes.length > 1 && name !== 'slash', second = '#fff3ee';
   strokes.forEach((st, i) => {
-    g.strokeStyle = col; g.lineWidth = Math.max(2, w / (ink ? 13 : 22)); g.shadowColor = col; g.shadowBlur = guides ? 8 : 0;
+    const c = i && multi ? second : col, lw = Math.max(2, w / (ink ? 13 : 22));
+    if (i && multi && ink) { // dark edge under the white stroke
+      g.strokeStyle = ink; g.lineWidth = lw * 1.9; g.shadowBlur = 0;
+      g.beginPath(); st.forEach(([x, y], j) => j ? g.lineTo(pad + x * s, pad + y * s) : g.moveTo(pad + x * s, pad + y * s)); g.stroke();
+    }
+    g.strokeStyle = c; g.lineWidth = lw; g.shadowColor = c; g.shadowBlur = guides ? 8 : 0;
     g.beginPath(); st.forEach(([x, y], j) => j ? g.lineTo(pad + x * s, pad + y * s) : g.moveTo(pad + x * s, pad + y * s)); g.stroke();
     if (guides) {
       g.shadowBlur = 0; const [x, y] = st[0];
@@ -2781,15 +2822,15 @@ function howTo() {
   const list = ['slash', 'strike', 'ward', ...ELEM_IDS.map(e => ELEMS[e].starter[0])];
   const part = (title, lines) => `<div class="page"><h3>${title}</h3><ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`;
   show(`<h2>How to play</h2><div class="cards">
-    ${part('Controls', ['Hold the left side to move.', 'Swipe on the right side to <b>slash</b>.', 'Draw a card\'s shape on the right side to cast it. The white dot is the start; numbers show the stroke order.', 'Hold a card to slow time and read it.'])}
+    ${part('Controls', ['Hold the left side to move.', 'Swipe on the right side to <b>slash</b>.', 'Draw a card\'s shape on the right side to cast it. The white dot is the start; numbers show the stroke order.', 'Hold a card to slow time and read it.', 'Messed up? Pull your finger out through the top of the drawing area to cancel.'])}
     ${part('Aiming', ['You turn to a nearby enemy by yourself. A thin ring marks which one.', 'Move toward another enemy to switch.', 'Your aim locks when you start drawing, so keep the enemy inside the fan.', 'White rings mark who gets hit.'])}
-    ${part('Pillars and crates', ['They stop straight shots: yours and theirs.', 'Hide behind one, or step aside for a clear shot.', 'Meteors, seeds and vines get past them. Arcane Missiles fly around.', 'They never stop an attack on the whole room.'])}
-    ${part('Drawing', ['Rough drawing: 50% power.', 'Clean: 100%.', 'Near-perfect: 150%.'])}
+    ${part('Pillars and crates', ['They stop straight shots: yours and theirs.', 'Hide behind one, or step aside for a clear shot.', 'Meteors, seeds and vines get past them. Arcane Missiles burst on them.', 'They never stop an attack on the whole room.'])}
+    ${part('Drawing', ['Cards with a second line colour need every stroke.', 'Rough drawing: 50% power.', 'Clean: 100%.', 'Near-perfect: 150%.'])}
     ${part('MP', ['White crystals, 10 at most. Cards cost 1 to 6.', '1 comes back every 2 seconds.', 'A slash gives 1 for each enemy hit (up to 3).'])}
     ${part('Cards', ['You hold 4 cards and see the next one.', 'A cast card goes to the back of your deck.', 'After a fight, pick 1 of 3 new cards.', 'Hex cards clog your hand. Cast 2 other spells to clear one.'])}
     ${part('Icons', [['target', 'one enemy'], ['area', 'area'], ['chain', 'several enemies'], ['block', 'Block'], ['heal', 'heal'], ['slow', 'slow or stop'], ['summon', 'summon'], ['move', 'move'], ['cards', 'cards'], ['mana', 'MP'], ['buff', 'stronger']].map(([k, t]) => `${ico(k)} ${t}`))}
     ${part('Extra marks', ['Small loop: draw a card.', 'Line underneath: block.', 'Check mark: MP back.', 'Line sticking out: pierce or push.', 'Dot: burn, slow or another status.', 'Circle around it: bigger area.'])}
-    ${part('Elements', ['<b>Fire:</b> draw big for a bigger blast that costs more MP.', '<b>Lightning:</b> draw fast to hit harder.', '<b>Ice:</b> draw slowly to freeze longer.', '<b>Arcane:</b> the pad is a map of the room. It lands where you draw.', '<b>Nature:</b> cast on the same spot again to grow the plant.'])}
+    ${part('Elements', ['<b>Fire:</b> draw big for a bigger blast that costs more MP.', '<b>Lightning:</b> draw fast to hit harder.', '<b>Ice:</b> draw slowly to freeze longer.', '<b>Arcane:</b> missiles find the marked enemy and burst on cover. Wards leave a sigil trap around you.', '<b>Nature:</b> cast on the same spot again to grow the plant.'])}
     ${part('Super and potions', ['You draw your own sigil at the start of a run.', 'When the Super bar is full, draw it to unleash both elements.', 'Tap a potion to drink it. You carry up to 3.'])}
     ${part('Keywords', KW_KEYS.map(k => `<b>${KEYWORDS[k][0]}:</b> ${KEYWORDS[k][2]}`))}
     ${part('Big enemies', ['Red skull: an attack on the whole room. Draw Guard when the ring turns gold.', 'After it, a boss is open: slash for 2 extra MP a hit. A Perfect Block keeps it open longer.', 'A boss changes at the two marks on its bar.', `Against bosses, a Guard that stops an attack gives ${GUARD_MP} MP back.`, 'Wisps float too high to slash. Shield Knights block slashes from the front. Use spells.', 'Lightning interrupts the Hollow Knight\'s Shockwave.'])}
@@ -2907,9 +2948,9 @@ function roomCleared() {
   const band = M(G.box, toon(0xf2a59c), 0, 0.5, 0, 0); band.scale.set(1.14, 0.12, 0.78); c.add(band);
   const lock = M(G.box, toon(0xf2a59c), 0, 0.55, 0.39, 0); lock.scale.set(0.18, 0.22, 0.06); c.add(lock);
   const glow = new THREE.Mesh(G.ring, add(0xf2a59c, 0.7)); glow.rotation.x = -Math.PI / 2; glow.position.y = 0.05; glow.scale.setScalar(1.3); c.add(glow);
-  c.position.set(0, 0, -1);
+  const at = freeSpot(0, -1, 0.8); c.position.set(at.x, 0, at.z); // the room centre, or the nearest free spot
   scene.add(c); room.chest = c;
-  emit(0, 1, -1, { n: 40, color: '#f2a59c', speed: 4, up: 5, life: 0.9 });
+  emit(at.x, 1, at.z, { n: 40, color: '#f2a59c', speed: 4, up: 5, life: 0.9 });
   tip('Walk to the chest to claim your reward.');
 }
 function openChest() {
@@ -4914,7 +4955,7 @@ function update(dt) {
       if (room.waves.length) { room.waveT -= dt; if (room.waveT <= 0) { const w = room.waves.shift(); if (room.kind === 'boss') { pending.push({ t: 0.01, type: w[0], x: 0, z: -5 }); ringFx(0, -5, 3, '#ff3b26', 0.8); } else telegraphSpawn(w); room.waveT = 0.9; } }
       else if (room.kind !== 'boss') roomCleared();
     }
-  } else if (room.chest && Math.hypot(P.x, P.z + 1) < 1.4) openChest();
+  } else if (room.chest && Math.hypot(P.x - room.chest.position.x, P.z - room.chest.position.z) < 1.4) openChest();
   if (room.doorOpen) {
     room.barrier.material.opacity = Math.max(0, room.barrier.material.opacity - dt);
     if (Math.random() < 0.3) emit(rand(-1.5, 1.5), 0.2, -RH / 2 + 0.3, { n: 1, color: '#f2a59c', speed: 0.2, up: 2, life: 0.8, grav: -1 });
