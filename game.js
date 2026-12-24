@@ -3280,14 +3280,18 @@ function drawGlyph(cv, name, guides = true, ink = null) {
   const strokes = name === 'slash' ? [[[0.15, 0.85], [0.85, 0.15]]] : canonical(name);
   // Multi-stroke cards: every stroke after the first is drawn in a second tone (bone white; on
   // the solid ink cards white with a dark edge), so the separate parts stand out even on the
-  // small hand cards.
+  // small hand cards. A dot is one solid spot in the ink colour and a small loop a thin
+  // ring with an open middle: a white dot with a dark edge looked like a little circle.
   const multi = strokes.length > 1 && name !== 'slash', second = '#fff3ee';
   strokes.forEach((st, i) => {
-    const c = i && multi ? second : col, tap = Math.hypot(st.at(-1)[0] - st[0][0], st.at(-1)[1] - st[0][1]) < 0.02 && st.length === 2, lw = Math.max(2, w / (ink ? 13 : 22)) * (tap ? 1.4 : 1); // a dot is drawn bigger, or it gets lost
-    if (i && multi && ink) { // dark edge under the white stroke
+    const tap = Math.hypot(st.at(-1)[0] - st[0][0], st.at(-1)[1] - st[0][1]) < 0.02 && st.length === 2, spot = tap && ink;
+    const loop = i && st.length > 9 && Math.max(...st.map(p => p[0])) - Math.min(...st.map(p => p[0])) < 0.36 && Math.hypot(st.at(-1)[0] - st[0][0], st.at(-1)[1] - st[0][1]) < 0.02;
+    const lw = Math.max(2, w / (ink ? 13 : 22)) * (spot ? 2.3 : tap ? 1.4 : loop ? 0.58 : 1); // a dot is drawn bigger, or it gets lost
+    if (i && multi && ink && !spot) { // dark edge under the white stroke
       g.strokeStyle = ink; g.lineWidth = lw * 1.9; g.shadowBlur = 0;
       g.beginPath(); st.forEach(([x, y], j) => j ? g.lineTo(pad + x * s, pad + y * s) : g.moveTo(pad + x * s, pad + y * s)); g.stroke();
     }
+    const c = i && multi && !spot ? second : col;
     g.strokeStyle = c; g.lineWidth = lw; g.shadowColor = c; g.shadowBlur = guides ? 8 : 0;
     g.beginPath(); st.forEach(([x, y], j) => j ? g.lineTo(pad + x * s, pad + y * s) : g.moveTo(pad + x * s, pad + y * s)); g.stroke();
     if (guides) {
@@ -3308,7 +3312,7 @@ function tutorialStep(ev) {
   if (!run.tutorial) return;
   if (tut === 0 && ev === 'move') { tut = 1; tip('Swipe on the right side to slash. Hits give you MP.'); }
   else if (tut === 1 && ev === 'slash') { tut = 2; tip('Draw the shape on one of your cards. You turn to the marked enemy; your aim locks when you start drawing.'); }
-  else if (tut === 2 && ev === 'cast') { tut = 3; tip('Nice! Each cast burns your other cards. Hold one and slide to Keep.'); setTimeout(() => { if (tut === 3) tip(''); }, 7000); }
+  else if (tut === 2 && ev === 'cast') { tut = 3; tip('Nice! Each cast burns your other cards. Tap Keep to save one.'); setTimeout(() => { if (tut === 3) tip(''); }, 7000); }
 }
 function relicIcon(r, size = 32) {
   return `<svg class="icon" style="width:${size}px;height:${size}px" viewBox="0 0 40 40"><path d="M20 1.500L33 7 38.500 20 33 33 20 38.500 7 33 1.500 20 7 7Z" fill="#332929" stroke="${r.color}" stroke-width="2.5"/><path d="M20 7l9 9-9 17-9-17z" fill="${r.color}" opacity=".9"/><path d="M11 16h18M20 7l-4 9 4 17 4-17z" stroke="#332929" stroke-width="1.4" fill="none" opacity=".55"/></svg>`;
@@ -3382,7 +3386,7 @@ function show(html, clear = false) {
   scr.classList.remove('hidden'); scr.classList.toggle('clear', clear); scr.scrollTop = 0; kwTip(null); deckButton();
 }
 function hideScreen() { frameTitle = ''; scr.classList.add('hidden'); scr.innerHTML = ''; kwTip(null); deckButton(); }
-function controls(on) { for (const id of ['hud', 'joyzone', 'padzone', 'inkzone', 'handbox', 'potions']) $(id).classList.toggle('hidden', !on); $('keepbtn').classList.toggle('hidden', !on || !TEST_ON); if (on) { pad.resize(); } }
+function controls(on) { for (const id of ['hud', 'joyzone', 'padzone', 'inkzone', 'handbox', 'potions', 'keepbtn']) $(id).classList.toggle('hidden', !on); if (on) { pad.resize(); } }
 function on(sel, fn) { scr.querySelectorAll(sel).forEach(el => el.addEventListener('click', e => { initAudio(); fn(el, e); })); }
 
 function titleScreen() {
@@ -3425,7 +3429,7 @@ function howTo() {
     ${part('Pillars and crates', ['They stop straight shots: yours and theirs.', 'Hide behind one, or step aside for a clear shot.', 'Meteors, seeds and vines get past them. Arcane Missiles burst on them.', 'They never stop an attack on the whole room.'])}
     ${part('Drawing', ['Cards with a second line colour need every stroke.', 'Rough drawing: 50% power.', 'Clean: 100%.', 'Near-perfect: 150%.'])}
     ${part('MP', ['White crystals, 10 at most. Cards cost 1 to 6.', '1 comes back every 2 seconds.', 'A slash gives 1 for each enemy hit (up to 3).'])}
-    ${part('Cards', ['You hold 4 cards and see the next 2.', 'Each cast burns one crystal off your other cards (white, below the card). With none left a card tears and the next one comes.', 'Waiting and slashing burn nothing.', 'Hold a card, then slide onto <b>Keep</b>: it will not tear. You can keep one at a time.', 'A cast card goes to the back of your deck.', 'After a fight, pick 1 of 3 new cards.', 'Hex cards clog your hand. Cast 2 other spells to clear one.'])}
+    ${part('Cards', ['You hold 4 cards and see the next 2.', 'Each cast burns one crystal off your other cards (white, below the card). With none left a card tears and the next one comes.', 'Waiting and slashing burn nothing.', 'Tap <b>Keep</b> to save the card that tears next, or hold a card and slide onto Keep: it will not tear. You can keep one at a time.', 'A cast card goes to the back of your deck.', 'After a fight, pick 1 of 3 new cards.', 'Hex cards clog your hand. Cast 2 other spells to clear one.'])}
     ${part('Icons', [['target', 'one enemy'], ['area', 'area'], ['chain', 'several enemies'], ['block', 'Block'], ['heal', 'heal'], ['slow', 'slow or stop'], ['summon', 'summon'], ['move', 'move'], ['cards', 'cards'], ['mana', 'MP'], ['buff', 'stronger']].map(([k, t]) => `${ico(k)} ${t}`))}
     ${part('Extra marks', ['Small loop: draw a card.', 'Line underneath: block.', 'Check mark: MP back.', 'Line sticking out: pierce or push.', 'Dot: burn, slow or another status.', 'Circle around it: bigger area.'])}
     ${part('Elements', ['<b>Fire:</b> draw big for a bigger blast that costs more MP.', '<b>Lightning:</b> draw fast to hit harder.', '<b>Ice:</b> draw slowly to freeze longer.', 'Fire builds <b>Heat</b> and Ice builds <b>Cracks</b>: the longer the fight, the stronger they get.', '<b>Arcane:</b> missiles find the marked enemy and burst on cover. Wards leave a sigil trap around you.', '<b>Nature:</b> a tree walks beside you. Nature cards make it grow, and it attacks with the element you cast last.', 'Lightning builds <b>Charge</b>: every 3, all your spells jump once more.', 'Arcane repeats every 4th spell for free, and more often the more you use it.'])}
@@ -3628,7 +3632,7 @@ function startRoom(kind, row, opts = {}) {
   else banner(kind === 'practice' ? 'Practice' : `Floor ${row + 1}`);
   calmT = VOLLEY.first;
   if (run.inkTip == null && !run.tutorial) run.inkTip = true;
-  if (run.inkTip) tip(TEST_ON ? 'Each cast burns your other cards. Tap Keep to save one.' : 'Each cast burns your other cards. Hold one and slide to Keep.');
+  if (run.inkTip) tip('Each cast burns your other cards. Tap Keep to save one.');
   if (run.tutorial) { tut = 0; tip('Hold the left side and drag to move.'); }
 }
 function roomCleared() {
