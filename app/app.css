@@ -3,7 +3,3 @@
 @font-face{font-family:"Metal Mania";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/metal-mania.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 /* A long press must not open the copy or image menu while drawing. */
 html{-webkit-touch-callout:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
-/* The notch, the round corners and the home bar. index.html uses these instead of env(). */
-:root{--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
-/* A Chrome tab on iPhone already moves the page past the notch, so its margin must not count twice. */
-:root.chrome-ios{--safe-left:0px;--safe-right:0px}
