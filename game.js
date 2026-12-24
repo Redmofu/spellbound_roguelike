@@ -83,14 +83,15 @@ SPELLS.super = { name: 'Super', tier: -2, cost: 0, color: '#f2a59c', how: 'Your 
 const SUPPORT = ['mend', 'focus', 'shuffle', 'empower', 'haste', 'quick', 'overcharge'];
 const SUMMONS = ['totem', 'sentinel', 'rod', 'blades', 'fox'];
 const MAX_SUMMONS = 3;
+const ONCE = ['mend', 'wildheat', 'icebreak']; // gone for the rest of the fight once cast
 
 // =====================================================================
 // Elements: pick 2 of 5 per run (feature item 25). Each element card is its
 // element's base shape plus rider marks (item 24), drawn as separate strokes.
 // =====================================================================
 const ELEMS = {
-  fire: { name: 'Fire', color: '#f26419', base: 'circle', theme: 'Raw damage and Burn', starter: ['fireball'] },
-  ice: { name: 'Ice', color: '#00d6c7', base: 'triangle', theme: 'Freeze, slow and Shatter', starter: ['frost'] },
+  fire: { name: 'Fire', color: '#f26419', base: 'circle', theme: 'Burn, and Heat that makes it stronger', starter: ['fireball'] },
+  ice: { name: 'Ice', color: '#00d6c7', base: 'triangle', theme: 'Slow, Freeze and Cracks that Break', starter: ['frost'] },
   lightning: { name: 'Lightning', color: '#d9fffa', base: 'zigzag', theme: 'Many targets, builds Charge', starter: ['spark'] },
   arcane: { name: 'Arcane', color: '#3d97f0', base: '^ (missiles) and square (wards)', theme: 'Homing missiles, strong block', starter: ['missile'] },
   nature: { name: 'Nature', color: '#c4855f', base: 'wave', theme: 'Roots, healing and summons', starter: ['snare'] },
@@ -119,13 +120,61 @@ const burstHits = (x, z, r) => within(x, z, r).filter(e => aimPoint(e, x, z));
 function nearestSeen(x, z, max, exclude) { return nearestEnemy(x, z, max, new Set([...(exclude || []), ...enemies.filter(e => !aimPoint(e, x, z))])); }
 // Effect helpers --------------------------------------------------------
 function aimDir(t) { t = t && (aimPoint(t) || t); if (t) { const dx = t.x - P.x, dz = t.z - P.z, d = Math.hypot(dx, dz) || 1; return [dx / d, dz / d]; } return [P.fx, P.fz]; }
-function fireAt(s, t, o = {}) { const [dx, dz] = t && !t.dead ? aimDir(t) : o.dir || aimDir(null); launchFire(dx, dz, { dmg: s.dmg, splash: s.splash || 1.5, speed: 14 }, t, { scale: o.scale || 0.26, burn: o.burn }); sfx('fire'); }
+function fireAt(s, t, o = {}) { const [dx, dz] = t && !t.dead ? aimDir(t) : o.dir || aimDir(null); launchFire(dx, dz, { dmg: s.dmg, splash: s.splash || 1.5, speed: 14 }, t, { scale: o.scale || 0.26, burn: o.burn, tok: castTok }); sfx('fire'); }
 function addBlock(n, time) { P.block = (P.ward > 0 ? P.block : 0) + n; P.ward = Math.max(P.ward, time); ringFx(P.x, P.z, 2.2, '#3d97f0', 0.4); sfx('ward'); }
 function drawExtra() { if (!hand || !hand.queue.length) return; if (hand.slots.length <= HAND) hand.slots.push(hand.queue.shift()); hand.quick = Math.max(hand.quick || 0, 3); hand.ver++; }
 function refund(n) { setTimeout(() => { gainMp(n); num(P.x, 2.2, P.z, `+${n} MP`, '#f3e2d3'); }, 0); }
 function within(x, z, r) { return enemies.filter(e => !e.dead && Math.hypot(e.x - x, e.z - z) < r + e.r); }
 function root(e, t) { sprite('leafCast', e.x, 0.12, e.z, 1.6 + e.r * 1.6, { flat: true, color: FX_LOOK.nature.tint, grow: 0.5, life: 0.5, spin: -5 }); e.rootT = Math.max(e.rootT || 0, e.def.boss ? t * 0.3 : t); emit(e.x, 0.3, e.z, { n: 8, color: '#c4855f', speed: 2, up: 2, life: 0.5 }); }
 function chill(e, t) { e.slowT = Math.max(e.slowT || 0, t); }
+// ---------- growth within one fight ----------
+// Fire: a cast that Burns somebody gives 1 Heat; every 3 Heat make Burn hit 1 harder.
+// Ice: a card that Slows or Freezes an enemy leaves a Crack on it; the 3rd one Breaks for damage that rises with every Break.
+// Neither runs out during the fight; clearRoom() resets Heat, and Cracks belong to the enemy.
+const HEAT_STEP = 3, CRACKS = 3, BREAK_DMG = 5, BREAK_UP = 5;
+const heatLv = () => state === 'room' ? Math.floor((P.heat || 0) / HEAT_STEP) : 0;
+const burnDmg = () => 1 + heatLv();
+const breakDmg = e => BREAK_DMG + BREAK_UP * (e.breaks || 0);
+let castTok = null; // the cast being resolved: one cast gives Heat once, however many enemies it Burns
+function gainHeat(n) {
+  const was = heatLv(); P.heat = (P.heat || 0) + n;
+  emit(P.x, 0.4, P.z, { n: 12, color: '#f26419', speed: 2, up: 4, life: 0.5 });
+  if (heatLv() === was) return;
+  num(P.x, 3, P.z, `Burn +${heatLv() - was}`, '#ffb35c', 36, 1.4); sfx('fire'); ringFx(P.x, P.z, 2.6, '#f26419', 0.5);
+  heatFlight();
+}
+function ignite(e, t, tok) {
+  if (e.dead) return;
+  e.burn = Math.max(e.burn, t);
+  if (tok && !tok.heat) { tok.heat = true; gainHeat(1); }
+}
+// Returns true if this Crack makes the ice Break.
+function crack(e) {
+  if (e.dead || (e.type === 'golem' && e.weakEl !== 'ice')) return false; // the Golem shrugs Ice off while it is weak to something else
+  e.cracks = (e.cracks || 0) + 1;
+  emit(e.x, 1, e.z, { n: 8, color: '#cceae5', speed: 3, life: 0.35, size: 0.2 });
+  if (e.badge?.crk) popBadge(e.badge.crk, 1.5, 320);
+  if (e.cracks < CRACKS) return false;
+  breakIce(e); return true;
+}
+let breakSaid = 0;
+function breakIce(e) {
+  if (e.dead) return;
+  const dmg = breakDmg(e); e.cracks = 0; e.breaks = (e.breaks || 0) + 1;
+  sfx('ice'); shake(0.3, 0.25); ringFx(e.x, e.z, 2.2 + e.r, '#ffffff', 0.5); e.flash = 0.25;
+  sprite('iceHit', e.x, 0.9, e.z, 3 + e.r * 2, { color: FX_LOOK.ice.tint, grow: 0.4, life: 0.5, alpha: 0.9 });
+  emit(e.x, 1, e.z, { n: 30, color: '#dbf2ef', speed: 7, up: 3, life: 0.6, size: 0.4 });
+  iceBurst(e);
+  const t = performance.now(); if (t - breakSaid > 250) { breakSaid = t; num(e.x, 4.6, e.z, 'Break!', '#fff', 36, 1.2); } // said once when several Break together
+  hurtEnemy(e, dmg, '#00d6c7', 0, 0, 'break');
+  if (P.breakSpread) { const near = within(e.x, e.z, 3).filter(o => o !== e); setTimeout(() => { if (state === 'room') near.forEach(crack); }, 180); }
+}
+function burnTick(e) {
+  e.burnTick = 1;
+  if (P.burnSpread) for (const o of within(e.x, e.z, 2.5)) if (o !== e && !(o.burn > 0)) { o.burn = e.burn; emit(o.x, 0.8, o.z, { n: 10, color: '#f26419', speed: 3, up: 2, life: 0.4 }); }
+  if (e.badge?.brn) popBadge(e.badge.brn, 1.35, 260);
+  hurtEnemy(e, burnDmg(), '#f26419', 0, 0, 'burn');
+}
 // instant hit along a line from the player: pierce = all, else the first enemy
 // under: runs through the ground (vines), so pillars don't stop it
 function onLine(dx, dz, len, width, under) {
@@ -172,9 +221,9 @@ function onBlockHit(soak) {
   const e = nearestEnemy(P.x, P.z, 3);
   if (m.cap) m.store = (m.store || 0) + soak;
   if (!e) return;
-  if (m.chill) chill(e, 3);
+  if (m.chill) { chill(e, 3); crack(e); }
   if (m.thorns) hurtEnemy(e, m.thorns, '#3d97f0');
-  if (m.glacier) e.frozen = Math.max(e.frozen, e.def.boss ? 0.5 : 1.5);
+  if (m.glacier) { e.frozen = Math.max(e.frozen, e.def.boss ? 0.5 : 1.5); crack(e); }
   if (m.ember) { const [dx, dz] = aimDir(e); launchFire(dx, dz, { dmg: m.ember, splash: 1, speed: 14 }, e, { scale: 0.18 }); }
 }
 function onWardEnd() {
@@ -196,7 +245,7 @@ function updateElements(dt) {
     if (zn.kind !== 'icewall' && zn.kind !== 'bloom') continue;
     zn.t += dt;
     if (zn.kind === 'icewall') for (const e of enemies) { if (e.dead) continue; const d = segDist(e.x, e.z, zn); if (d < 0.7 + e.r) { const vx = zn.bz - zn.az, vz = -(zn.bx - zn.ax), L = Math.hypot(vx, vz) || 1, side = Math.sign((e.x - zn.ax) * vx + (e.z - zn.az) * vz) || 1; e.x += vx / L * side * (0.7 + e.r - d); e.z += vz / L * side * (0.7 + e.r - d); } }
-    if (zn.kind === 'bloom') { zn.tick -= dt; if (zn.tick <= 0) { zn.tick = 1.5; for (const e of within(zn.x, zn.z, zn.r)) { root(e, 1.5); chill(e, 3); } } }
+    if (zn.kind === 'bloom') { zn.tick -= dt; if (zn.tick <= 0) { zn.tick = 1.5; for (const e of within(zn.x, zn.z, zn.r)) { root(e, 1.5); chill(e, 3); if (!zn.hit?.has(e)) { (zn.hit ||= new Set()).add(e); crack(e); } } } }
     if (zn.t >= zn.life) { (zn.meshes || []).forEach(m => scene.remove(m)); zones.splice(i, 1); }
   }
 }
@@ -211,20 +260,23 @@ function makeIceWall(len, life) {
 // st(L): stats at level L (0 = base card, 1 = upgraded). fx(s, target, grade). look: which preview cartoon to show.
 const ECARDS = {
   // Fire
-  qfire: { el: 'fire', rar: 'common', name: 'Quick Fireball', cost: 2, base: 'circle', marks: ['curl'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 2 + L, splash: 1.4 }), line: s => `Deal ${r0(s.dmg)}. Draw 1 card.`, fx: (s, t) => { fireAt(s, t); drawExtra(); } },
-  guardflame: { el: 'fire', rar: 'common', name: 'Guarded Flame', cost: 2, base: 'circle', marks: ['underline'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 2 + L, splash: 1.4, block: 5 + L * 2 }), line: s => `Deal ${r0(s.dmg)}. Block ${s.block}.`, fx: (s, t) => { fireAt(s, t); addBlock(s.block, 4); } },
+  qfire: { el: 'fire', rar: 'common', name: 'Quick Fireball', cost: 2, base: 'circle', marks: ['curl'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 2 + L, splash: 1.4 }), line: s => `Deal ${r0(s.dmg)}. Draw 1 card. +1 MP if it hits a Burning enemy.`, fx: (s, t) => { if (t && t.burn > 0) refund(1); fireAt(s, t); drawExtra(); } },
+  guardflame: { el: 'fire', rar: 'common', name: 'Guarded Flame', cost: 2, base: 'circle', marks: ['underline'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 2 + L, splash: 1.4, block: 5 + L * 2 }), line: s => `Deal ${r0(s.dmg)}. Block ${s.block}, +2 for every 3 Heat.`, fx: (s, t) => { fireAt(s, t); addBlock(s.block, 4); } },
   kindle: { el: 'fire', rar: 'common', name: 'Kindle', cost: 2, base: 'circle', marks: ['dot'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 2, splash: 1.4, burn: 3 + L }), line: s => `Deal ${r0(s.dmg)}. Burn ${s.burn} s.`, fx: (s, t) => fireAt(s, t, { burn: s.burn }) },
-  lance: { el: 'fire', rar: 'common', name: 'Fire Lance', cost: 2, base: 'circle', marks: ['tail'], look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 3 + L }), line: s => `Deal ${r0(s.dmg)}. Pierce.`, fx: (s, t) => { sfx('fire'); lineHit(t, 11, 0.7, '#f26419', e => hurtEnemy(e, s.dmg, '#f26419', 0, 0, 'fire')); } },
-  firering: { el: 'fire', rar: 'uncommon', name: 'Firestorm Ring', cost: 3, base: 'circle', marks: ['ring'], look: 'meteor', aim: 'target', r: 3.2, st: L => ({ dmg: 3 + L, splash: 3.2 }), line: s => `Deal ${r0(s.dmg)} in a huge burst.`, fx: (s, t) => fireAt(s, t, { scale: 0.4 }) },
-  twinflame: { el: 'fire', rar: 'uncommon', name: 'Twin Flame', cost: 3, base: 'circle', marks: ['beside:circle'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 3 + L, splash: 1.4 }), line: s => `Deal ${r0(s.dmg)} to 2 enemies.`, fx: (s, t) => { const t2 = twinTarget(t) || t, d2 = aimDir(t2); fireAt(s, t); setTimeout(() => state === 'room' && fireAt(s, t2, { dir: d2 }), 120); } },
-  combust: { el: 'fire', rar: 'uncommon', name: 'Combust', cost: 3, base: 'circle', marks: ['dot', 'ring'], look: 'meteor', aim: 'self', r: 12, st: L => ({ dmg: 2 + L, per: 1 }), line: s => `Burning enemies explode for ${s.dmg}, +${s.per} per second left.`, fx: s => { let n = 0; for (const e of enemies.filter(e => !e.dead && e.burn > 0)) { const d = s.dmg + e.burn * s.per; e.burn = 0; n++; ringFx(e.x, e.z, 1.8, '#f26419', 0.4); emit(e.x, 0.8, e.z, { n: 20, color: '#f26419', speed: 5, up: 3, life: 0.5 }); for (const o of within(e.x, e.z, 1.8)) hurtEnemy(o, o === e ? d : d * 0.4, '#f26419', 0, 0, 'fire'); } if (n) { sfx('boom'); shake(0.2, 0.2); } else padMsg('Nothing to combust', 'Set enemies on fire first (Kindle, Burn)', '#f26419'); } },
+  lance: { el: 'fire', rar: 'common', name: 'Fire Lance', cost: 2, base: 'circle', marks: ['tail'], look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 3 + L, burn: 2 }), line: s => `Deal ${r0(s.dmg)}. Burn ${s.burn} s. Pierce.`, fx: (s, t) => { sfx('fire'); lineHit(t, 11, 0.7, '#f26419', e => { hurtEnemy(e, s.dmg, '#f26419', 0, 0, 'fire'); ignite(e, s.burn, castTok); }); } },
+  firering: { el: 'fire', rar: 'uncommon', name: 'Firestorm Ring', cost: 3, base: 'circle', marks: ['ring'], look: 'meteor', aim: 'target', r: 3.2, st: L => ({ dmg: 3 + L, splash: 3.2, burn: 3 }), line: s => `Deal ${r0(s.dmg)} in a huge burst. Burn ${s.burn} s.`, fx: (s, t) => fireAt(s, t, { scale: 0.4, burn: s.burn }) },
+  twinflame: { el: 'fire', rar: 'uncommon', name: 'Twin Flame', cost: 3, base: 'circle', marks: ['beside:circle'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 3 + L, splash: 1.4, burn: 3 }), line: s => `Deal ${r0(s.dmg)} to 2 enemies. Burn ${s.burn} s.`, fx: (s, t) => { const t2 = twinTarget(t) || t, d2 = aimDir(t2); fireAt(s, t, { burn: s.burn }); setTimeout(() => state === 'room' && fireAt(s, t2, { dir: d2, burn: s.burn }), 120); } },
+  combust: { el: 'fire', rar: 'uncommon', name: 'Combust', cost: 3, base: 'circle', marks: ['dot', 'ring'], look: 'meteor', aim: 'self', r: 12, st: L => ({ dmg: 2 + L }), line: s => `Burning enemies explode for ${s.dmg} plus all Burn damage left.`, fx: s => { let n = 0; for (const e of enemies.filter(e => !e.dead && e.burn > 0)) { const d = s.dmg + e.burn * burnDmg(); e.burn = 0; n++; ringFx(e.x, e.z, 1.8, '#f26419', 0.4); emit(e.x, 0.8, e.z, { n: 20, color: '#f26419', speed: 5, up: 3, life: 0.5 }); for (const o of within(e.x, e.z, 1.8)) hurtEnemy(o, o === e ? d : d * 0.4, '#f26419', 0, 0, 'fire'); } if (n) { sfx('boom'); shake(0.2, 0.2); } else padMsg('Nothing to combust', 'Set enemies on fire first (Kindle, Burn)', '#f26419'); } },
+  // Rare growth cards change a rule for the rest of the fight, so they leave the deck until the next one (ONCE).
+  wildheat: { el: 'fire', rar: 'rare', name: 'Spreading Fire', cost: 4, base: 'circle', marks: ['inner:square'], look: 'meteor', aim: 'self', r: 12, st: L => ({ heat: 3 + L * 3 }), line: s => `+${s.heat} Heat. This fight, Burn spreads to nearby enemies. Once per fight.`, fx: s => { P.burnSpread = true; gainHeat(s.heat); ringFx(P.x, P.z, 8, '#f26419', 0.7); } },
   // Ice
-  shard: { el: 'ice', rar: 'common', name: 'Ice Shard', cost: 2, base: 'triangle', marks: ['tail'], look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 3 + L }), line: s => `Deal ${r0(s.dmg)}. Slow 2 s. Knock back.`, fx: (s, t) => { sfx('ice'); lineHit(t, 11, 0.6, '#00d6c7', (e, dx, dz) => { hurtEnemy(e, s.dmg, '#00d6c7', dx * 14, dz * 14); chill(e, 2); }, false); } },
-  coldsnap: { el: 'ice', rar: 'common', name: 'Cold Snap', cost: 2, base: 'triangle', marks: ['dot'], look: 'frost', aim: 'self', r: 5.5, st: L => ({ dmg: 1, time: 4 + L * 1.5 }), line: s => `Deal ${s.dmg} around you. Slow ${s.time} s.`, fx: s => { sfx('ice'); ringFx(P.x, P.z, 5.5, '#00d6c7', 0.5); for (const e of within(P.x, P.z, 5.5)) { chill(e, s.time); hurtEnemy(e, s.dmg, '#00d6c7'); } } },
-  frostarmor: { el: 'ice', rar: 'common', name: 'Frost Armor', cost: 2, base: 'triangle', marks: ['underline'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 11 + L * 4 }), line: s => `Block ${s.block}. Slow attackers 3 s.`, fx: s => { addBlock(s.block, 4); wardMods({ chill: true }); } },
-  insight: { el: 'ice', rar: 'common', name: 'Glacial Insight', cost: 2, base: 'triangle', marks: ['curl'], look: 'frost', aim: 'self', r: 2.6, st: L => ({ dmg: 1 + L, freeze: 1 + L * 0.4 }), line: s => `Deal ${s.dmg} around you. Freeze ${+s.freeze.toFixed(1)} s. Draw 1 card.`, fx: s => { novaAt(P.x, P.z, 2.6, s.dmg, s.freeze); drawExtra(); } },
-  shatter: { el: 'ice', rar: 'uncommon', name: 'Shatter', cost: 3, base: 'triangle', marks: ['through'], look: 'frost', aim: 'self', r: 6, st: L => ({ dmg: 3 + L }), line: s => `Deal ${r0(s.dmg)} around you. Triple if Frozen.`, fx: s => { sfx('ice'); ringFx(P.x, P.z, 6, '#ffffff', 0.4); for (const e of within(P.x, P.z, 6)) { const fr = e.frozen > 0; hurtEnemy(e, s.dmg * (fr ? 3 : 1), fr ? '#ffffff' : '#00d6c7'); if (fr) { e.frozen = 0; emit(e.x, 0.8, e.z, { n: 18, color: '#fff4f1', speed: 6, up: 3, life: 0.5 }); } } } },
+  shard: { el: 'ice', rar: 'common', name: 'Ice Shard', cost: 2, base: 'triangle', marks: ['tail'], look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 3 + L }), line: s => `Deal ${r0(s.dmg)}, +2 if Cracked. Slow 2 s. Knock back.`, fx: (s, t) => { sfx('ice'); lineHit(t, 11, 0.6, '#00d6c7', (e, dx, dz) => { hurtEnemy(e, s.dmg + (e.cracks ? 2 : 0), '#00d6c7', dx * 14, dz * 14); chill(e, 2); crack(e); }, false); } },
+  coldsnap: { el: 'ice', rar: 'common', name: 'Cold Snap', cost: 2, base: 'triangle', marks: ['dot'], look: 'frost', aim: 'self', r: 5.5, st: L => ({ dmg: 1, time: 4 + L * 1.5 }), line: s => `Deal ${s.dmg} around you. Slow ${s.time} s.`, fx: s => { sfx('ice'); ringFx(P.x, P.z, 5.5, '#00d6c7', 0.5); for (const e of within(P.x, P.z, 5.5)) { chill(e, s.time); hurtEnemy(e, s.dmg, '#00d6c7'); crack(e); } } },
+  frostarmor: { el: 'ice', rar: 'common', name: 'Frost Armor', cost: 2, base: 'triangle', marks: ['underline'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 11 + L * 4 }), line: s => `Block ${s.block}. Slow and Crack attackers.`, fx: s => { addBlock(s.block, 4); wardMods({ chill: true }); } },
+  insight: { el: 'ice', rar: 'common', name: 'Glacial Insight', cost: 2, base: 'triangle', marks: ['curl'], look: 'frost', aim: 'self', r: 2.6, st: L => ({ dmg: 1 + L, freeze: 1 + L * 0.4 }), line: s => `Deal ${s.dmg} around you. Freeze ${+s.freeze.toFixed(1)} s. Draw 1 card, 2 on a Break.`, fx: s => { const broke = novaAt(P.x, P.z, 2.6, s.dmg, s.freeze); drawExtra(); if (broke) drawExtra(); } },
+  shatter: { el: 'ice', rar: 'uncommon', name: 'Shatter', cost: 3, base: 'triangle', marks: ['through'], look: 'frost', aim: 'self', r: 6, st: L => ({ dmg: 3 + L }), line: s => `Deal ${r0(s.dmg)} around you. Triple if Frozen or Cracked.`, fx: s => { sfx('ice'); ringFx(P.x, P.z, 6, '#ffffff', 0.4); for (const e of within(P.x, P.z, 6)) { const fr = e.frozen > 0 || e.cracks > 0; hurtEnemy(e, s.dmg * (fr ? 3 : 1), fr ? '#ffffff' : '#00d6c7'); if (fr) { e.frozen = 0; emit(e.x, 0.8, e.z, { n: 18, color: '#fff4f1', speed: 6, up: 3, life: 0.5 }); } } } },
   icewall: { el: 'ice', rar: 'uncommon', name: 'Ice Wall', cost: 3, base: 'triangle', marks: ['beside:triangle'], look: 'ward', aim: 'target', r: 1.5, st: L => ({ time: 5 + L * 2, len: 6 }), line: s => `A wall for ${s.time} s. Stops enemies and shots.`, fx: s => makeIceWall(s.len, s.time) },
+  icebreak: { el: 'ice', rar: 'rare', name: 'Spreading Cracks', cost: 4, base: 'triangle', marks: ['inner:circle'], look: 'frost', aim: 'self', r: 12, st: L => ({ n: 1 + L }), line: s => `Break all enemies${s.n > 1 ? ' twice' : ''}. This fight, a Break Cracks nearby enemies. Once per fight.`, fx: s => { P.breakSpread = true; ringFx(P.x, P.z, 10, '#00d6c7', 0.7); for (let i = 0; i < s.n; i++) setTimeout(() => { if (state === 'room') enemies.filter(e => !e.dead && !(e.type === 'golem' && e.weakEl !== 'ice')).forEach(breakIce); }, i * 350); } },
   // Lightning (casting builds Charge)
   spark: { el: 'lightning', rar: 'starter', name: 'Spark', cost: 2, base: 'zigzag', marks: [], look: 'lightning', aim: 'target', r: 1.2, st: L => ({ dmg: 2 + L, n: 2 }), line: s => `Deal ${r0(s.dmg)}. Chain 2.`, fx: (s, t) => chainZap(t, s.dmg, s.n, '#d9fffa') },
   static: { el: 'lightning', rar: 'common', name: 'Static Burst', cost: 2, base: 'zigzag', marks: ['check'], look: 'lightning', aim: 'target', r: 1.2, st: L => ({ dmg: 2, mp: 1 + L }), line: s => `Deal ${r0(s.dmg)}. Chain 2. +${s.mp} MP.`, fx: (s, t) => { chainZap(t, s.dmg, 2, '#d9fffa'); refund(s.mp); } },
@@ -248,11 +300,11 @@ const ECARDS = {
   seed: { el: 'nature', rar: 'common', name: 'Seed Bomb', cost: 2, base: 'wave', marks: ['dot'], look: 'meteor', aim: 'target', r: 2.5, st: L => ({ dmg: 2, root: 2 + L * 0.5 }), line: s => `Bursts after 1 s. Deal ${s.dmg}. Root ${+s.root.toFixed(1)} s.`, fx: (s, t, grade, plan) => { const { x, z } = plan.spots[0]; discFx(x, z, 2.5, '#c4855f', 1, 0.25); setTimeout(() => { if (state !== 'room') return; ringFx(x, z, 2.5, '#c4855f', 0.5); for (const e of within(x, z, 2.5)) { root(e, s.root); hurtEnemy(e, s.dmg, '#c4855f'); } }, 1000); } },
   overgrowth: { el: 'nature', rar: 'rare', name: 'Overgrowth', cost: 4, base: 'circle', marks: ['inner:wave'], look: 'blizzard', aim: 'self', r: 12, st: L => ({ root: 3 + L, heal: 1 }), line: s => `Root all enemies ${s.root} s. Heal ${s.heal} for each.`, fx: s => { const list = enemies.filter(e => !e.dead); list.forEach(e => { root(e, s.root); hurtEnemy(e, 1, '#c4855f'); }); const h = list.length * s.heal; run.hp = Math.min(run.maxHp, run.hp + h); if (h) num(P.x, 2, P.z, `+${h}`, '#5fe8dc', true); ringFx(P.x, P.z, 10, '#c4855f', 0.8); } },
   // Fusion cards (only offered to that pair of elements)
-  frostfire: { el: 'fusion', pair: 'fire+ice', rar: 'rare', name: 'Frostfire Comet', cost: 4, base: 'circle', marks: ['inner:triangle'], look: 'meteor', aim: 'crowd', r: 3, st: L => ({ dmg: 4 + L }), line: s => `Deal ${r0(s.dmg + 2)}. Burn 4 s. Freeze 1.5 s.`, fx: (s, t, grade, plan) => { const { x, z } = plan.spots[0]; setTimeout(() => { if (state !== 'room') return; sfx('boom'); shake(0.25, 0.25); ringFx(x, z, 3, '#f26419', 0.5); ringFx(x, z, 2.6, '#00d6c7', 0.5); for (const e of within(x, z, 3)) { hurtEnemy(e, s.dmg, '#feb9ad', 0, 0, 'fire'); e.burn = Math.max(e.burn, 4); e.frozen = Math.max(e.frozen, e.def.boss ? 0.5 : 1.5); hurtEnemy(e, 2, '#ffffff'); } }, 450); discFx(x, z, 3, '#feb9ad', 0.5, 0.25); } },
-  plasma: { el: 'fusion', pair: 'fire+lightning', rar: 'rare', name: 'Plasma Bolt', cost: 4, base: 'circle', marks: ['beside:zigzag'], look: 'lightning', aim: 'target', r: 1.2, st: L => ({ dmg: 3 + L }), line: s => `Deal ${r0(s.dmg)}. Chain 4. Burn 3 s.`, fx: (s, t) => chainZap(t, s.dmg, 4, '#fe9e7e', e => { e.burn = Math.max(e.burn, 3); }) },
+  frostfire: { el: 'fusion', pair: 'fire+ice', rar: 'rare', name: 'Frostfire Comet', cost: 4, base: 'circle', marks: ['inner:triangle'], look: 'meteor', aim: 'crowd', r: 3, st: L => ({ dmg: 4 + L }), line: s => `Deal ${r0(s.dmg + 2)}. Burn 4 s. Freeze 1.5 s.`, fx: (s, t, grade, plan) => { const { x, z } = plan.spots[0], tok = castTok; setTimeout(() => { if (state !== 'room') return; sfx('boom'); shake(0.25, 0.25); ringFx(x, z, 3, '#f26419', 0.5); ringFx(x, z, 2.6, '#00d6c7', 0.5); for (const e of within(x, z, 3)) { hurtEnemy(e, s.dmg, '#feb9ad', 0, 0, 'fire'); ignite(e, 4, tok); e.frozen = Math.max(e.frozen, e.def.boss ? 0.5 : 1.5); hurtEnemy(e, 2, '#ffffff'); crack(e); } }, 450); discFx(x, z, 3, '#feb9ad', 0.5, 0.25); } },
+  plasma: { el: 'fusion', pair: 'fire+lightning', rar: 'rare', name: 'Plasma Bolt', cost: 4, base: 'circle', marks: ['beside:zigzag'], look: 'lightning', aim: 'target', r: 1.2, st: L => ({ dmg: 3 + L }), line: s => `Deal ${r0(s.dmg)}. Chain 4. Burn 3 s.`, fx: (s, t) => chainZap(t, s.dmg, 4, '#fe9e7e', e => ignite(e, 3, castTok)) },
   ember: { el: 'fusion', pair: 'arcane+fire', rar: 'rare', name: 'Ember Bastion', cost: 4, base: 'square', marks: ['inner:circle'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 11 + L * 3, fire: 2 + L }), line: s => `Block ${s.block}. Fireballs hit attackers for ${s.fire}.`, fx: s => { addBlock(s.block, 6); wardMods({ ember: s.fire }); } },
-  wildfire: { el: 'fusion', pair: 'fire+nature', rar: 'rare', name: 'Wildfire', cost: 4, base: 'wave', marks: ['beside:circle'], look: 'lightning', aim: 'target', r: 1, st: L => ({ root: 2.5 + L * 0.5, burn: 5 + L }), line: s => `Root ${s.root} s. Burn ${s.burn} s, and it spreads. Pierce.`, fx: (s, t) => { const hit = lineHit(t, 9, 1, '#fe9673', e => { root(e, s.root); e.burn = Math.max(e.burn, s.burn); }, true, true); for (const e of hit) for (const o of within(e.x, e.z, 2)) o.burn = Math.max(o.burn, s.burn * 0.6); } },
-  shatterstorm: { el: 'fusion', pair: 'ice+lightning', rar: 'rare', name: 'Shatterstorm', cost: 4, base: 'triangle', marks: ['inner:zigzag'], look: 'lightning', aim: 'target', r: 1.2, st: L => ({ dmg: 2 + L }), line: s => `Deal ${r0(s.dmg)}. Chain 5. Slow 3 s. Triple if Frozen.`, fx: (s, t) => chainZap(t, s.dmg, 5, '#c0f6ef', e => { if (e.frozen > 0) { hurtEnemy(e, s.dmg * 2, '#ffffff'); e.frozen = 0; } chill(e, 3); }) },
+  wildfire: { el: 'fusion', pair: 'fire+nature', rar: 'rare', name: 'Wildfire', cost: 4, base: 'wave', marks: ['beside:circle'], look: 'lightning', aim: 'target', r: 1, st: L => ({ root: 2.5 + L * 0.5, burn: 5 + L }), line: s => `Root ${s.root} s. Burn ${s.burn} s, and it spreads. Pierce.`, fx: (s, t) => { const hit = lineHit(t, 9, 1, '#fe9673', e => { root(e, s.root); ignite(e, s.burn, castTok); }, true, true); for (const e of hit) for (const o of within(e.x, e.z, 2)) o.burn = Math.max(o.burn, s.burn * 0.6); } },
+  shatterstorm: { el: 'fusion', pair: 'ice+lightning', rar: 'rare', name: 'Shatterstorm', cost: 4, base: 'triangle', marks: ['inner:zigzag'], look: 'lightning', aim: 'target', r: 1.2, st: L => ({ dmg: 2 + L }), line: s => `Deal ${r0(s.dmg)}. Chain 5. Slow 3 s. Triple if Frozen.`, fx: (s, t) => chainZap(t, s.dmg, 5, '#c0f6ef', e => { if (e.frozen > 0) { hurtEnemy(e, s.dmg * 2, '#ffffff'); e.frozen = 0; } chill(e, 3); crack(e); }) },
   glacier: { el: 'fusion', pair: 'arcane+ice', rar: 'rare', name: 'Glacier Shell', cost: 4, base: 'square', marks: ['inner:triangle'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 16 + L * 4 }), line: s => `Block ${s.block}. Freeze attackers 1.5 s.`, fx: s => { addBlock(s.block, 5); wardMods({ glacier: true }); } },
   frostbloom: { el: 'fusion', pair: 'ice+nature', rar: 'rare', name: 'Frost Bloom', cost: 3, base: 'wave', marks: ['beside:triangle'], look: 'blizzard', aim: 'self', r: 3.2, st: L => ({ time: 6 + L * 2 }), line: s => `Ice flowers for ${s.time} s. Root and Slow.`, fx: s => { zones.push({ kind: 'bloom', x: P.x, z: P.z, r: 3.2, t: 0, life: s.time, tick: 0, meshes: [discFx(P.x, P.z, 3.2, '#9eede3', s.time, 0.25)] }); sfx('ice'); } },
   capacitor: { el: 'fusion', pair: 'arcane+lightning', rar: 'rare', name: 'Capacitor Ward', cost: 4, base: 'square', marks: ['inner:zigzag'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 12 + L * 3 }), line: s => `Block ${s.block}. Then deal back 70% of what it took.`, fx: s => { addBlock(s.block, 5); wardMods({ cap: true, store: 0 }); } },
@@ -341,12 +393,13 @@ function primesFrom(prev) {
   return Object.keys(run.spells).filter(n => n !== 'slash' && primeFor(prev, n)).map(n => [n, primeFor(prev, n)]);
 }
 
-function stats(name, lv = run.spells[name] || 1) {
-  if (ECARDS[name]) return ECARDS[name].st(lv - 1);
+// live: with what this fight has added so far (Heat). Card texts use the plain numbers.
+function stats(name, lv = run.spells[name] || 1, live = true) {
+  if (ECARDS[name]) { const st = ECARDS[name].st(lv - 1); if (live && name === 'guardflame') st.block += 2 * heatLv(); return st; }
   const L = lv - 1, area = has('lens') ? 1.25 : 1, fire = has('ember') ? 1.35 : 1, zap = has('static') ? 1.25 : 1;
   switch (name) {
     case 'slash': return { dmg: 1 + L, range: 2.2 + L * 0.2, arc: 1.8, cd: 0.57 - L * 0.04 };
-    case 'fireball': return { dmg: (3 + L) * fire, splash: (1.6 + L * 0.3) * area, speed: 14 };
+    case 'fireball': return { dmg: (3 + L + (live ? heatLv() : 0)) * fire, splash: (1.6 + L * 0.3) * area, speed: 14 };
     case 'lightning': return { dmg: (2 + L) * zap, chains: 3 + L + (has('static') ? 2 : 0), range: 8 };
     case 'frost': return { dmg: 2, radius: (3.6 + L * 0.6) * area, freeze: 1.8 + L * 0.5 };
     case 'ward': return { time: 4 + L * 1.5, dmg: 1 + L, radius: 2.8 * area, block: 8 + L * 3 };
@@ -375,15 +428,15 @@ function stats(name, lv = run.spells[name] || 1) {
 // Never explain a keyword here; KEYWORDS does that in the box beside the card.
 function statLine(name, lv) {
   if (SPELLS[name].desc) return SPELLS[name].desc;
-  if (ECARDS[name]) return ECARDS[name].line(stats(name, lv));
-  const s = stats(name, lv), d = Math.round(s.dmg);
+  if (ECARDS[name]) return ECARDS[name].line(stats(name, lv, false));
+  const s = stats(name, lv, false), d = Math.round(s.dmg);
   switch (name) {
     case 'slash': return `Deal ${d} to close enemies. +1 MP per hit.`;
-    case 'fireball': return `Deal ${d} in a burst.`;
+    case 'fireball': return `Deal ${d} in a burst. +1 for every 3 Heat.`;
     case 'lightning': return `Deal ${d}. Chain ${s.chains}.`;
     case 'frost': return `Deal ${d} around you. Freeze ${+s.freeze.toFixed(1)} s.`;
     case 'ward': return `Block ${s.block}. Push enemies back. Perfect Block.`;
-    case 'meteor': return `Deal ${d} in a big burst.`;
+    case 'meteor': return `Deal ${d} in a big burst. Burn 4 s.`;
     case 'storm': return `Deal ${d} to all enemies, ${s.waves} times.`;
     case 'blizzard': return `Deal ${d * 2} a second around you for ${s.time} s. Slow.`;
     case 'blink': return `Teleport ${s.dist} m. Deal ${d} where you left.`;
@@ -462,6 +515,7 @@ Object.assign(ENEMIES, {
   mirror: { name: 'The Mirror Sorcerer', hp: 98, speed: 2.2, dmg: 3, r: 1.0, gold: 0, boss: true },
   colossus: { name: 'The Clockwork Colossus', hp: 90, speed: 0.9, dmg: 4, r: 1.8, gold: 0, boss: true },
   shade: { name: 'Shadow Clone', hp: 1, speed: 3.6, dmg: 2, r: 0.45, gold: 0, minion: true, barY: 0 },
+  dummy: { name: 'Practice target', hp: 99, speed: 0, dmg: 0, r: 0.6, gold: 0, barY: 2 },
   shadetotem: { name: 'Shadow Totem', hp: 3, speed: 0, dmg: 2, r: 0.45, gold: 0, minion: true, barY: 2.3 },
 });
 
@@ -534,10 +588,10 @@ function drinkPotion(i) {
   if (id === 'stone') { P.ward = 30; P.block = Math.max(P.block || 0, 11); P.stoneskin = true; ringFx(P.x, P.z, 2, p.color, 0.5); }
   if (id === 'time') { P.chrono = Math.max(P.chrono, 4); }
   if (id === 'fresh') {
-    const old = hand.slots.filter(c => c && c.name !== 'hex');
+    const old = hand.slots.filter(c => c && c.name !== 'hex' && !c.kept);
     hand.queue = hand.queue.filter(c => c.name !== 'hex');
-    hand.queue.push(...old.map(c => ({ ...c, cool: 0 })));
-    hand.slots = hand.slots.map(() => { const c = hand.queue.shift(); return c ? { ...c, id: ++cardId, cool: 0 } : null; });
+    hand.queue.push(...old.map(c => ({ ...c, cool: 0, wear: 0 })));
+    hand.slots = hand.slots.map(k => { if (k?.kept) return k; const c = hand.queue.shift(); return c ? { ...c, id: ++cardId, cool: 0 } : null; });
     hand.ver++;
   }
   if (id === 'echo') P.echoNext = true;
@@ -1299,7 +1353,7 @@ function buildRoom(kind) {
   g.add(tuft);
   // obstacles
   const obs = [];
-  const layout = kind === 'boss' ? 'corners' : pick(['pillars', 'center', 'scatter', 'pillars']);
+  const layout = kind === 'boss' || kind === 'practice' ? 'corners' : pick(['pillars', 'center', 'scatter', 'pillars']);
   const pillar = (x, z) => { const p = M(G.cyl, stone, x, 1.1, z); p.scale.set(0.6, 2.2, 0.6); g.add(p); const c = M(G.box, stoneTop, x, 2.25, z, 0.02); c.scale.set(1.5, 0.25, 1.5); g.add(c); { const sh = blob(2); sh.position.set(x, 0.02, z); g.add(sh); } obs.push({ x, z, r: 0.75 }); };
   const crate = (x, z) => { const c = M(G.box, toon(0xb9725b), x, 0.45, z); c.scale.setScalar(0.9); c.rotation.y = rand(0, 1); g.add(c); obs.push({ x, z, r: 0.6 }); };
   if (layout === 'pillars') [[-3.6, -3], [3.6, -3], [-3.6, 3.5], [3.6, 3.5]].forEach(p => pillar(...p));
@@ -1328,6 +1382,7 @@ function spawnEnemy(type, x, z) {
   const hp = Math.round(def.hp * (def.boss || type === 'shade' ? 1 : scale));
   const e = { type, def, model, x, z, vx: 0, vz: 0, hp, maxHp: hp, r: def.r, t: rand(0, 2), cd: rand(1, 2.2), state: 'move', st: 0, frozen: 0, slow: 0, flash: 0, dmg: Math.round(def.dmg * (def.boss ? 1 : 1 + run.floor * 0.04)), barY: { slime: 1.2, imp: 1.6, knight: 2.4, witch: 0, wisp: 2.5, shield: 1.8 }[type], face: 0, slowT: 0, burn: 0, burnTick: 0 };
   if (def.barY != null) e.barY = def.barY;
+  if (room?.kind !== 'boss' && TURN_REACH[type] && e.dmg) e.dmg += VOLLEY.dmg; // fewer attacks, so each one hurts more
   rosterInit(e);
   enemies.push(e);
   emit(x, 0.5, z, { n: 18, color: '#d60d00', speed: 4, life: 0.5 });
@@ -1381,21 +1436,21 @@ function nearestEnemy(x, z, max = 99, exclude) {
 }
 
 // ---------- damage ----------
-function num(x, y, z, text, color = '#fff', big = false) {
+function num(x, y, z, text, color = '#fff', big = false, life = 0.8) { // big: true, or the size in px
   const el = document.createElement('div');
-  el.className = 'num'; el.textContent = text; el.style.color = color; if (big) el.style.fontSize = '26px';
+  el.className = 'num'; el.textContent = text; el.style.color = color; if (big) el.style.fontSize = `${big === true ? 26 : big}px`;
   $('nums').appendChild(el);
-  floaters.push({ el, p: new THREE.Vector3(x + rand(-0.3, 0.3), y, z), t: 0 });
+  floaters.push({ el, p: new THREE.Vector3(x + rand(-0.3, 0.3), y, z), t: 0, life });
 }
 const floaters = [], vtmp = new THREE.Vector3();
 function updateFloaters(dt) {
   const w = innerWidth, h = innerHeight;
   for (let i = floaters.length - 1; i >= 0; i--) {
-    const f = floaters[i]; f.t += dt; f.p.y += dt * 1.6;
-    if (f.t > 0.8) { f.el.remove(); floaters.splice(i, 1); continue; }
+    const f = floaters[i]; f.t += dt; f.p.y += dt * 1.6 * 0.8 / f.life;
+    if (f.t > f.life) { f.el.remove(); floaters.splice(i, 1); continue; }
     vtmp.copy(f.p).project(camera);
     f.el.style.transform = `translate(${(vtmp.x * 0.5 + 0.5) * w}px,${(-vtmp.y * 0.5 + 0.5) * h}px) translate(-50%,-50%) scale(${1 + Math.max(0, 0.15 - f.t) * 3})`;
-    f.el.style.left = '0'; f.el.style.top = '0'; f.el.style.opacity = String(1 - Math.max(0, f.t - 0.5) / 0.3);
+    f.el.style.left = '0'; f.el.style.top = '0'; f.el.style.opacity = String(1 - Math.max(0, f.t - f.life + 0.3) / 0.3);
   }
 }
 function hurtEnemy(e, dmg, color = '#fff', kx = 0, kz = 0, tag = '') {
@@ -1422,9 +1477,11 @@ function hurtEnemy(e, dmg, color = '#fff', kx = 0, kz = 0, tag = '') {
   if (spellZap && e.bigLeft > 0 && e.type === 'knight') { e.bigLeft = 0; e.bigCd = rand(5, 7); num(e.x, 2.8, e.z, 'Interrupted!', '#d9fffa', true); e.frozen = Math.max(e.frozen, 0.8); }
   e.hp -= dmg; e.flash = 0.1; superGain(Math.min(dmg, e.hp + dmg) * 0.8);
   if (!e.def.boss) { e.vx += kx * (e.def.elite ? 0.3 : 1); e.vz += kz * (e.def.elite ? 0.3 : 1); }
-  if (dmg) { num(e.x, 1.6, e.z, `-${dmg}`, color, dmg >= 6); badgeHit(e); }
+  if (dmg && tag === 'break') { num(e.x, 1.8, e.z, `-${dmg}`, '#a5f7ee', 40, 1.2); badgeHit(e); }
+  else if (dmg) { num(e.x, 1.6, e.z, `-${dmg}`, color, tag === 'burn' ? Math.min(36, 20 + heatLv() * 4) : dmg >= 6); badgeHit(e); }
   emit(e.x, 0.6, e.z, { n: 6, color, speed: 3, life: 0.35, size: 0.25 });
   if (tag !== 'melee' && tag !== 'blast' && dmg < 9999) hitSprite(e, hitElement(color), color, dmg);
+  if (e.hp <= 0 && e.type === 'dummy') e.hp = e.maxHp; // a practice target fills up again
   if (e.hp <= 0) killEnemy(e);
   if (!e.dead) rosterPostHurt(e, tag);
   return true;
@@ -1437,7 +1494,7 @@ function killEnemy(e) {
   sfx('die');
   const gold = e.def.gold + randi(0, 2);
   if (gold) { run.gold += gold; num(e.x, 2, e.z, `+${gold}g`, '#f2a59c'); }
-  if (e.def.boss) { shake(0.6, 0.8); setTimeout(victory, 1400); }
+  if (e.def.boss) { shake(0.6, 0.8); const r = room; setTimeout(() => { if (room === r) victory(); }, 1400); }
   rosterOnKill(e);
 }
 function hurtPlayer(d, big = false) {
@@ -1452,6 +1509,7 @@ function hurtPlayer(d, big = false) {
     P.inv = Math.max(P.inv, 0.75); // same grace period as an HP hit, so block isn't stripped by hits in a row
     if (d <= 0) { hud(); return false; }
   }
+  if (run.test?.safe) { P.inv = 0.75; num(P.x, 1.8, P.z, `(${d})`, '#d0c6c3'); sfx('hurt'); return true; } // test mode: shows the hit, takes nothing
   run.hp -= d; P.inv = 0.75; superGain(d * 3);
   num(P.x, 1.8, P.z, `-${d}`, '#ff4a38', true);
   sfx('hurt'); shake(0.25, 0.25);
@@ -1523,7 +1581,7 @@ function fireMesh(scale) {
 function launchFire(dx, dz, s, target, o = {}) {
   const sx = (o.x ?? P.x) + dx * 0.8, sz = (o.z ?? P.z) + dz * 0.8;
   const mesh = fireMesh(o.scale || 0.28); mesh.position.set(sx, 1, sz); mesh.visible = false; scene.add(mesh);
-  const b = { kind: 'fire', mesh, x: sx, z: sz, vx: dx * s.speed, vz: dz * s.speed, target, off: target ? (p => p ? { x: p.x - target.x, z: p.z - target.z } : { x: 0, z: 0 })(aimPoint(target, sx - dx * 0.8, sz - dz * 0.8)) : null, life: 2, s, frost: o.frost, bounce: o.bounce || 0, burn: o.burn, hitSet: o.hitSet || new Set() };
+  const b = { kind: 'fire', mesh, x: sx, z: sz, vx: dx * s.speed, vz: dz * s.speed, target, off: target ? (p => p ? { x: p.x - target.x, z: p.z - target.z } : { x: 0, z: 0 })(aimPoint(target, sx - dx * 0.8, sz - dz * 0.8)) : null, life: 2, s, frost: o.frost, bounce: o.bounce || 0, burn: o.burn, tok: o.tok, hitSet: o.hitSet || new Set() };
   bolts.push(b);
   const l = lookOf(o.frost ? 'ice' : 'fire');
   sprite(l.fly, sx, 1, sz, 1 + (o.scale || 0.28) * 4, { flat: true, color: l.tint, hold: q => { q.x = b.x; q.z = b.z; q.rot = Math.atan2(b.vz, b.vx); return bolts.includes(b); } });
@@ -1539,19 +1597,23 @@ function explodeFire(x, z, s, hit, o = {}) {
     const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz) || 1;
     if (d < s.splash + e.r && (e === hit || aimPoint(e, x, z))) { // a pillar shields whoever is behind it
       hurtEnemy(e, e === hit ? s.dmg : s.dmg * 0.6, '#f26419', dx / d * 6, dz / d * 6, 'fire');
-      if (o.frost) e.frozen = Math.max(e.frozen, e.def.boss ? 0.6 : 1.5);
-      if (o.burn) e.burn = Math.max(e.burn, typeof o.burn === 'number' ? o.burn : 3);
+      if (o.frost) { e.frozen = Math.max(e.frozen, e.def.boss ? 0.6 : 1.5); crack(e); }
+      if (o.burn) ignite(e, typeof o.burn === 'number' ? o.burn : 3, o.tok);
     }
   }
 }
+// Returns how many enemies' ice it made Break.
 function novaAt(x, z, radius, dmg, freeze) {
+  let broke = 0;
   sfx('ice');
   ringFx(x, z, radius, '#00d6c7', 0.5); discFx(x, z, radius, '#4cdacd', 0.45, 0.3);
   sprite('iceHit', x, 0.15, z, radius * 2, { flat: true, color: FX_LOOK.ice.tint, grow: 0.2, life: 0.45, alpha: 0.28 });
   emit(x, 0.3, z, { n: 40, color: '#dbf2ef', speed: radius * 2.6, up: 1, life: 0.5, grav: 0, drag: 3 });
-  for (const e of enemies) if (!e.dead && Math.hypot(e.x - x, e.z - z) < radius + e.r) { hurtEnemy(e, dmg, '#00d6c7'); e.frozen = Math.max(e.frozen, e.def.boss ? freeze * 0.4 : freeze); }
+  for (const e of enemies) if (!e.dead && Math.hypot(e.x - x, e.z - z) < radius + e.r) { hurtEnemy(e, dmg, '#00d6c7'); e.frozen = Math.max(e.frozen, e.def.boss ? freeze * 0.4 : freeze); if (crack(e)) broke++; }
+  return broke;
 }
 function meteorAt(tx, tz, s, delay) {
+  const tok = castTok;
   discFx(tx, tz, s.radius, '#fe4d3b', delay / 1000 + 0.05, 0.25); ringFx(tx, tz, s.radius, '#fe4d3b', delay / 1000 + 0.05, 0.08, 1);
   const rock = new THREE.Group();
   const core = M(G.oct, toon(0x5b2826, { emissive: 0xfe3a28, emissiveIntensity: 0.6 }), 0, 0, 0, 0.05); rock.add(core);
@@ -1565,7 +1627,7 @@ function meteorAt(tx, tz, s, delay) {
     sprite('fireHit', tx, 0.3, tz, s.radius * 2.3, { flat: true, color: FX_LOOK.fire.tint, grow: 0.4, life: 0.5, rot: rand(0, 6.28) });
     emit(tx, 0.5, tz, { n: 80, color: '#f26419', speed: 9, up: 6, life: 0.9, size: 0.5 });
     emit(tx, 0.5, tz, { n: 30, color: '#fed9d2', speed: 5, up: 8, life: 0.7, size: 0.4 });
-    for (const e of enemies) if (!e.dead) { const dx = e.x - tx, dz = e.z - tz, d = Math.hypot(dx, dz) || 1; if (d < s.radius + e.r) hurtEnemy(e, s.dmg, '#ff794a', dx / d * 10, dz / d * 10, 'fire'); }
+    for (const e of enemies) if (!e.dead) { const dx = e.x - tx, dz = e.z - tz, d = Math.hypot(dx, dz) || 1; if (d < s.radius + e.r) { hurtEnemy(e, s.dmg, '#ff794a', dx / d * 10, dz / d * 10, 'fire'); ignite(e, 4, tok); } }
   }, delay);
 }
 function summon(name, s, pk) {
@@ -1614,7 +1676,8 @@ function cast(name, grade = 'good', lvl) {
   if (has('echo') && Math.random() < 0.25) { cost = 0; num(P.x, 2.4, P.z, 'Echo!', '#3d97f0'); }
   if (P.freeCast > 0) cost = 0;
   if (wholeMp() < cost) { padMsg('Not enough MP', 'MP refills over time, faster when you slash enemies', '#f3e2d3'); sfx('fail'); return false; }
-  run.mp = Math.max(0, run.mp - cost); P.castT = 1; sfx('cast'); hud();
+  run.mp = run.test?.mp ? run.maxMp : Math.max(0, run.mp - cost); P.castT = 1; sfx('cast'); hud();
+  castTok = {};
   const s = { ...stats(name, lvl || 1) };
   const power = (GRADE_POWER[grade] || 1) * mod.pow;
   if (s.dmg) s.dmg *= power;
@@ -1662,7 +1725,7 @@ function cast(name, grade = 'good', lvl) {
       const to = new THREE.Vector3(cur.x, 0.8, cur.z);
       boltFx(jagged(from, to), '#d9fffa');
       hurtEnemy(cur, dmg * (i === 0 && r === 'overload' ? 3 : 1), '#d9fffa', 0, 0, 'zap!');
-      if (pk === 'fireball>lightning') cur.burn = 3;
+      if (pk === 'fireball>lightning') ignite(cur, 3, castTok);
       emit(cur.x, 0.8, cur.z, { n: 10, color: '#d9fffa', speed: 5, life: 0.3 });
       from = to; dmg *= 0.9;
     });
@@ -1772,7 +1835,7 @@ function cast(name, grade = 'good', lvl) {
 // =====================================================================
 const joy = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
 const keys = new Set();
-addEventListener('keydown', e => { keys.add(e.key.toLowerCase()); if (e.key === ' ' && state === 'room') doSlash(P.fx, P.fz); });
+addEventListener('keydown', e => { keys.add(e.key.toLowerCase()); if (e.key === ' ' && state === 'room') doSlash(P.fx, P.fz); if (/^[1-5]$/.test(e.key) && !e.repeat) keepCard(e.key - 1); });
 addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 const jz = $('joyzone'), joyEl = $('joy'), knob = $('knob');
 jz.addEventListener('pointerdown', e => {
@@ -1819,6 +1882,7 @@ class DrawSurface {
     if (!this.strokes.length) this.drawMs = 0;
     this.strokeT = performance.now();
     this.cur = [this.pt(e)]; this.strokes.push(this.cur);
+    this.fading.push({ ring: this.cur[0], color: '#ffd9d2', t: 0, life: 0.3 }); // every touch answers at once
   }
   move(e) {
     if (e.pointerId !== this.id || this.dropped) return;
@@ -1873,7 +1937,7 @@ class DrawSurface {
         this.fading.push({ strokes, color: '#c1f9f1', t: 0, life: 0.25 }); this.strokes = []; return;
       }
     }
-    if (this.cur.length < 3 && strokes.length === 1) { this.strokes = []; return; } // a tap
+    if (this.cur.length < 3 && strokes.length === 1) { this.fading.push({ strokes, color: '#ffb3aa', t: 0, life: 0.45 }); this.strokes = []; return; } // a tap
     if (this.opts.onDraft) this.draft = this.opts.onDraft(strokes); // the preview shows the finished stroke while waiting
     this.timer = setTimeout(() => this.finish(), this.waitFor(strokes));
   }
@@ -1902,10 +1966,12 @@ class DrawSurface {
   draw() {
     const c = this.ctx; c.clearRect(0, 0, this.w, this.h);
     c.lineCap = c.lineJoin = 'round';
+    // A stroke that never left its spot has no length, and a line without length paints nothing: draw a round dot instead.
+    const dot = s => { const b = bbox([s]); return Math.max(b.w, b.h) < 6; };
     const line = (strokes, color, alpha, ox = 0) => {
       for (const [w, col, a] of [[12, color, 0.25], [5, color, 0.9], [2, '#fff', 1]]) {
-        c.strokeStyle = col; c.globalAlpha = a * alpha; c.lineWidth = w;
-        for (const s of strokes) { c.beginPath(); s.forEach((p, i) => i ? c.lineTo(p.x + ox, p.y) : c.moveTo(p.x + ox, p.y)); c.stroke(); }
+        c.strokeStyle = c.fillStyle = col; c.globalAlpha = a * alpha; c.lineWidth = w;
+        for (const s of strokes) { c.beginPath(); if (dot(s)) { c.arc(s[0].x + ox, s[0].y, 3 + w * 0.8, 0, 7); c.fill(); continue; } s.forEach((p, i) => i ? c.lineTo(p.x + ox, p.y) : c.moveTo(p.x + ox, p.y)); c.stroke(); }
       }
       c.globalAlpha = 1;
     };
@@ -1914,7 +1980,8 @@ class DrawSurface {
       const f = this.fading[i]; f.t += 1 / 60;
       if (f.t > f.life) { this.fading.splice(i, 1); continue; }
       const k = f.t / f.life;
-      if (f.template) {
+      if (f.ring) { c.strokeStyle = f.color; c.globalAlpha = 1 - k; c.lineWidth = 3; c.beginPath(); c.arc(f.ring.x, f.ring.y, 10 + k * 22, 0, 7); c.stroke(); c.globalAlpha = 1; }
+      else if (f.template) {
         const s = Math.max(f.bb.w, f.bb.h, 80) * (1 + k * 0.25), cx = f.bb.x + f.bb.w / 2, cy = f.bb.y + f.bb.h / 2;
         line(f.template.map(st => st.map(([x, y]) => ({ x: cx + (x - 0.5) * s, y: cy + (y - 0.5) * s }))), f.color, 1 - k);
       } else if (f.up) { // cancelled: the ink breaks into pieces that float up and fade
@@ -2060,7 +2127,7 @@ function supportEffect(name, s, grade) {
     // after playCard runs, swap the rest of the hand (hexes stay put)
     setTimeout(() => {
       if (!hand) return;
-      for (let i = 0; i < hand.slots.length; i++) { const c = hand.slots[i]; if (c && c.name !== 'hex' && hand.queue.length) { hand.queue.push({ ...c, cool: 0 }); hand.slots[i] = hand.queue.shift(); } }
+      for (let i = 0; i < hand.slots.length; i++) { const c = hand.slots[i]; if (c && c.name !== 'hex' && !c.kept && hand.queue.length) { hand.queue.push({ ...c, cool: 0, wear: 0 }); hand.slots[i] = hand.queue.shift(); } }
       hand.swept = true; hand.ver++;
     }, 0);
     if (s.mp) gainMp(s.mp);
@@ -2144,14 +2211,15 @@ function updateGrowth(dt) {
 // ---------- super: your own sigil ----------
 let lastMod = null, superCount = 0;
 function castSuper() {
+  castTok = {};
   superCount++;
   run.superM = 0; superHud(); sfx('win'); shake(0.5, 0.5);
   const els = run.elements || [];
   banner('SUPER!', els.map(e => ELEMS[e].name).join(' + '));
   const list = () => enemies.filter(e => !e.dead);
   ringFx(P.x, P.z, 14, '#f2a59c', 0.9); emit(P.x, 1, P.z, { n: 80, color: '#f2a59c', speed: 9, up: 5, life: 0.9 });
-  if (els.includes('fire')) list().forEach(e => { ringFx(e.x, e.z, 2, '#f26419', 0.5); hurtEnemy(e, 6, '#f26419', 0, 0, 'fire'); e.burn = Math.max(e.burn, 4); });
-  if (els.includes('ice')) list().forEach(e => { e.frozen = Math.max(e.frozen, e.def.boss ? 1 : 2.5); hurtEnemy(e, 2, '#00d6c7'); });
+  if (els.includes('fire')) list().forEach(e => { ringFx(e.x, e.z, 2, '#f26419', 0.5); hurtEnemy(e, 6, '#f26419', 0, 0, 'fire'); ignite(e, 4, castTok); });
+  if (els.includes('ice')) list().forEach(e => { e.frozen = Math.max(e.frozen, e.def.boss ? 1 : 2.5); hurtEnemy(e, 2, '#00d6c7'); crack(e); });
   if (els.includes('lightning')) for (let w = 0; w < 3; w++) setTimeout(() => { if (state !== 'room') return; sfx('zap'); list().forEach(e => { boltFx(jagged(new THREE.Vector3(e.x, 12, e.z - 2), new THREE.Vector3(e.x, 0.3, e.z), 8, 0.7), '#d9fffa', 0.1, 0.25); hurtEnemy(e, 3, '#d9fffa', 0, 0, 'zap!'); }); }, 200 + w * 350);
   if (els.includes('arcane')) { addBlock(20, 8); P.mirrorT = 4; }
   if (els.includes('nature')) { list().forEach(e => root(e, 3)); const h = Math.round(run.maxHp * 0.25); run.hp = Math.min(run.maxHp, run.hp + h); num(P.x, 2, P.z, `+${h}`, '#5fe8dc', true); }
@@ -2308,7 +2376,7 @@ function spellPlan(name, s, mod, pk) {
     case 'coldsnap': case 'insight': case 'shatter': case 'frostbloom': spot(P.x, P.z, ec.r); return out;
     case 'repulse': case 'slam': spot(at.x, at.z, ec.r); return out;
     case 'drain': out.spots.push({ x: P.x, z: P.z, r: s.range }); hit(alive.map(e => [Math.hypot(e.x - P.x, e.z - P.z), e]).filter(([d]) => d < s.range).sort((p, q) => p[0] - q[0]).slice(0, s.targets).map(([, e]) => e)); return out;
-    case 'storm': case 'overgrowth': case 'super': hit(alive); return out;
+    case 'storm': case 'overgrowth': case 'super': case 'icebreak': hit(alive); return out;
     case 'overload': alive.forEach(e => (alive.length === 1 ? out.hits : out.maybe).add(e)); return out; // random strikes
     case 'combust': for (const e of alive) if (e.burn > 0) { out.spots.push({ x: e.x, z: e.z, r: 1.8 }); hit(within(e.x, e.z, 1.8)); } return out;
     case 'totem': case 'rod': case 'sentinel': case 'stormseed': out.spots.push({ x: P.x + P.fx * 1.2, z: P.z + P.fz * 1.2, r: s.range || 1.4 }); return out;
@@ -2430,41 +2498,60 @@ function cardInfoHtml(name, up) {
   if (name === 'hex') return `<span class="k">Curse</span><span class="t">Hex</span><span class="d">${esc(sp.desc)}</span>`;
   return `<canvas width="150" height="150" data-fx="${name}"></canvas>
     <span class="k">${sp.cost} MP</span><span class="t">${esc(sp.name)}${up ? '+' : ''}</span>
-    <span class="d">${kw(statLine(name, up ? 2 : 1))}</span>${kwBox(kwKeys(statLine(name, 1)))}`;
+    <span class="d">${kw(statLine(name, up ? 2 : 1))}</span>${kwBox(spellKeys(name))}`;
 }
-function openPeek(c) {
-  const el = $('peek'); el.innerHTML = `<div class="card big">${cardInfoHtml(c.name, c.up)}</div><small>Release to keep playing</small>`;
+const HOLD = 450, LINGER = 1400; // ms to hold a card before it opens; ms it stays open after the finger lifts
+function openPeek(c, slot = -1) {
+  const el = $('peek'), can = slot >= 0 && c.name !== 'hex' && !(c.cool > 0);
+  el.innerHTML = `${can ? `<button class="keepb${c.kept ? ' on' : ''}">${c.kept ? 'Let go' : 'Keep'}</button>` : ''}<div class="card big">${cardInfoHtml(c.name, c.up)}</div>`;
   el.classList.remove('hidden'); peek = c; peekSlow = 0.2; startFx(el);
 }
 function closePeek() { if (!peek) return; peek = null; peekSlow = 1; $('peek').classList.add('hidden'); $('peek').innerHTML = ''; }
+// Holding a hand card opens it. "Keep" is on the card's side of the panel: slide onto it and lift, or lift and tap it.
+// Sideways the hand lies over the pad, so a touch there is always ink first: a tap or a stroke draws, and nothing opens while a drawing is under way.
 {
-  let holdT = null, holdId = null, sx = 0, sy = 0;
-  const zones = [$('padzone'), $('joyzone'), $('hand')]; // sideways the hand lies over the pad, upright it stands on its own
-  for (const zone of zones) zone.addEventListener('pointerdown', e => {
-    if (state !== 'room' || !hand) return;
+  let holdT = null, holdId = null, sx = 0, sy = 0, slot = -1, lingerT = null;
+  const shut = () => { clearTimeout(lingerT); lingerT = null; closePeek(); };
+  const onKeep = e => { const r = $('peek').querySelector('.keepb')?.getBoundingClientRect(); return !!r && e.clientX >= r.left - 6 && e.clientX <= r.right + 6 && e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6; };
+  const pick = () => { const i = hand ? hand.slots.indexOf(peek) : -1; shut(); if (i >= 0) keepCard(i); };
+  window.addEventListener('pointerdown', e => {
+    if (!peek || holdId !== null) return;
+    if (onKeep(e)) { e.stopPropagation(); e.preventDefault(); pick(); } else shut(); // any other touch closes the card and does its own job
+  }, true);
+  for (const zone of [$('padzone'), $('joyzone'), $('hand')]) zone.addEventListener('pointerdown', e => {
+    if (state !== 'room' || !hand || holdId !== null) return;
+    if (zone === $('padzone') && (pad.id !== null || pad.strokes.length)) return;
     const tiles = [...$('hand').querySelectorAll('.hc')];
     const i = tiles.findIndex(t => { const r = t.getBoundingClientRect(); return e.clientX >= r.left - 4 && e.clientX <= r.right + 4 && e.clientY >= r.top - 8 && e.clientY <= r.bottom + 4; });
     if (i < 0) return;
-    const c = i < hand.slots.length ? hand.slots[i] : hand.queue[0];
+    const c = i < hand.slots.length ? hand.slots[i] : hand.queue[i - hand.slots.length];
     if (!c) return;
-    holdId = e.pointerId; sx = e.clientX; sy = e.clientY;
-    clearTimeout(holdT); holdT = setTimeout(() => { holdT = null; pad.cancel(); openPeek(c); }, 320);
+    holdId = e.pointerId; sx = e.clientX; sy = e.clientY; slot = i < hand.slots.length ? i : -1;
+    clearTimeout(holdT); holdT = setTimeout(() => { holdT = null; if (state !== 'room') return; if (zone === $('padzone')) pad.cancel(); openPeek(c, slot); }, HOLD);
   }, true);
-  for (const zone of zones) zone.addEventListener('pointermove', e => { if (holdT && e.pointerId === holdId && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) { clearTimeout(holdT); holdT = null; } }, true);
-  const end = e => { if (e.pointerId !== holdId) return; clearTimeout(holdT); holdT = null; holdId = null; closePeek(); };
+  window.addEventListener('pointermove', e => {
+    if (e.pointerId !== holdId) return;
+    if (holdT && Math.hypot(e.clientX - sx, e.clientY - sy) > 6) { clearTimeout(holdT); holdT = null; }
+    if (peek) $('peek').querySelector('.keepb')?.classList.toggle('hot', onKeep(e));
+  }, true);
+  const end = e => {
+    if (e.pointerId !== holdId) return;
+    clearTimeout(holdT); holdT = null; holdId = null;
+    if (!peek) return;
+    if (e.type === 'pointerup' && onKeep(e)) pick(); else { clearTimeout(lingerT); lingerT = setTimeout(shut, LINGER); }
+  };
   window.addEventListener('pointerup', end, true); window.addEventListener('pointercancel', end, true);
 }
 
 function castFromHand(name, grade = 'good') {
   const sp = SPELLS[name];
   if (!run.spells[name]) { padMsg(`${sp.name}?`, "You haven't learned this spell yet", '#f2a59c'); sfx('fail'); return false; }
-  let i = hand ? hand.slots.findIndex(c => c && c.name === name && c.cool <= 0 && c.up) : -1;
-  if (i < 0 && hand) i = hand.slots.findIndex(c => c && c.name === name && c.cool <= 0);
+  const i = hand ? inkPick(name) : -1;
   if (i < 0) {
     const cooling = hand?.slots.find(c => c && c.name === name);
     const q = hand ? hand.queue.findIndex(c => c.name === name) : -1;
     if (cooling) padMsg(`${sp.name} is recharging`, `Back in ${cooling.cool.toFixed(1)} s`, '#f3e2d3');
-    else if (q >= 0) padMsg('Not in your hand', `${sp.name} is coming up in ${q + 1} cast${q ? 's' : ''}`, '#f3e2d3');
+    else if (q >= 0) padMsg('Not in your hand', `${sp.name} is ${q ? `${q + 1} cards away` : 'the next card'}`, '#f3e2d3');
     else padMsg('Not in your deck', `Add a ${sp.name} card to cast it`, '#f3e2d3');
     sfx('fail'); return false;
   }
@@ -2472,7 +2559,7 @@ function castFromHand(name, grade = 'good') {
   const ok = cast(name, grade, lvl);
   if (!ok) return false;
   if (P.echoNext) { P.echoNext = false; const ex = P.fx, ez = P.fz; setTimeout(() => { if (state !== 'room') return; const m = run.mp, [fx, fz] = [P.fx, P.fz]; run.mp = Math.max(m, sp.cost); P.fx = ex; P.fz = ez; cast(name, grade, lvl); P.fx = fx; P.fz = fz; run.mp = m; num(P.x, 2.6, P.z, 'Echo!', '#3d97f0', true); hud(); }, 280); }
-  playCard(i, name === 'mend');
+  playCard(i, ONCE.includes(name));
   if (!ok.prime) padMsg(grade === 'perfect' ? `Perfect ${sp.name}!` : sp.name, grade === 'perfect' ? 'Critical: 150% power' : grade === 'rough' ? 'Rough drawing: 50% power' : '', grade === 'perfect' ? '#f2a59c' : sp.color);
   return ok;
 }
@@ -2499,20 +2586,21 @@ function refillHand() {
   hand.ver++;
 }
 function playCard(i, burn = false) {
-  const c = hand.slots[i]; hand.cast = c.id;
+  const c = hand.slots[i]; hand.cast = c.id; const worn = wearHand(i);
   // only hexes already sitting in the hand count this cast
   const expired = hand.slots.map((h, j) => j !== i && h && h.name === 'hex' && --h.hex <= 0);
-  if (burn) { hand.slots[i] = hand.queue.shift() || null; num(P.x, 3, P.z, `${SPELLS[c.name].name} burned`, '#ff9875'); }
+  if (burn) { hand.slots[i] = hand.queue.shift() || null; num(P.x, 3, P.z, `${SPELLS[c.name].name} used up`, '#ff9875'); }
   else if (hand.queue.length) { hand.queue.push(c); hand.slots[i] = hand.queue.shift(); }
   else c.cool = RECHARGE;
   // Quick Draw: the 5th slot lasts a few casts, then that card goes back in line.
-  if (hand.quick > 0 && --hand.quick <= 0 && hand.slots.length > HAND) { const x = hand.slots.pop(); if (x) hand.queue.push(x); }
+  if (hand.quick > 0 && --hand.quick <= 0 && hand.slots.length > HAND) { const [x] = hand.slots.splice(hand.slots[HAND]?.kept ? HAND - 1 : HAND, 1); if (x) hand.queue.push(x); }
   hand.slots.forEach((h, j) => {
     if (!expired[j]) return;
     if (hand.queue.length) { h.hex = HEX_CASTS; hand.queue.push(h); hand.slots[j] = hand.queue.shift(); }
     else hand.slots[j] = null; // nothing to swap in: the hex just fades
     emit(P.x, 1.4, P.z, { n: 14, color: '#d8887b', speed: 3, up: 3, life: 0.5 });
   });
+  blowAway(worn);
   refillHand();
 }
 function addHex() {
@@ -2526,7 +2614,64 @@ function addHex() {
 }
 function tickHand(dt) {
   if (!hand) return;
+  tickInk();
   for (const c of hand.slots) if (c && c.cool > 0) { c.cool -= dt; if (c.cool <= 0) { c.cool = 0; c.id = ++cardId; hand.ver++; } }
+}
+// ---------- fading ink ----------
+// Each cast burns one crystal off every other card in the hand. A card with none left tears and goes to the
+// back of the deck and the next one comes. Time and slashes burn nothing. One card can be kept: it does not
+// burn until you cast or release it. A card in the queue has none and gets them on arrival.
+const SIDES = 4; // casts a card lasts
+function tickInk() {
+  for (const c of hand.queue) { c.wear = 0; c.kept = false; }
+  for (const c of hand.slots) {
+    if (!c || c.name === 'hex') continue; // a curse never burns
+    if (c.cool > 0) { c.wear = 0; c.kept = false; } else if (!(c.wear > 0)) c.wear = SIDES;
+  }
+}
+// The cards that lose their last crystal when slot i is cast. A card drawn by this very cast has none yet and is spared.
+function wearHand(i) {
+  const cast = hand.slots[i]; cast.wear = 0; cast.kept = false;
+  return hand.slots.filter(c => c && c !== cast && c.name !== 'hex' && !c.kept && c.wear > 0 && --c.wear <= 0);
+}
+function blowAway(worn) {
+  hand.blown = new Set(worn.map(c => `${c.id}`));
+  for (const c of worn) {
+    const j = hand.slots.indexOf(c); if (j < 0) continue;
+    if (hand.queue.length) { hand.queue.push(c); hand.slots[j] = hand.queue.shift(); }
+    else c.cool = RECHARGE * 2; // a tiny deck has nothing to draw: the same card comes back
+  }
+}
+// With several copies, cast the most burnt one first, and the kept one last.
+function inkPick(name) {
+  const own = hand.slots.map((c, i) => ({ c, i })).filter(({ c }) => c && c.name === name && c.cool <= 0);
+  own.sort((a, b) => !!a.c.kept - !!b.c.kept || !!b.c.up - !!a.c.up || a.c.wear - b.c.wear);
+  return own.length ? own[0].i : -1;
+}
+function keepCard(i) {
+  const c = hand?.slots[i];
+  if (!c || c.cool > 0 || state !== 'room' || paused) return;
+  if (c.name === 'hex') { padMsg('A Hex cannot be kept', '', '#f3e2d3'); sfx('fail'); return; }
+  const on = !c.kept;
+  for (const o of hand.slots) if (o) o.kept = false;
+  c.kept = on; sfx(on ? 'coin' : 'slash');
+  padMsg(on ? `${SPELLS[c.name].name} kept` : 'Let go', on ? 'It will not tear' : '', '#fff3ee');
+  if (run.inkTip) { run.inkTip = false; tip(''); }
+}
+function inkUi(tile, c) {
+  const n = c && c.name !== 'hex' && c.wear > 0 ? c.wear : SIDES;
+  if (tile.dataset.sides !== `${c?.id}/${n}`) {
+    const same = tile.dataset.sides?.split('/')[0] === `${c?.id}`; tile.dataset.sides = `${c?.id}/${n}`;
+    tile.classList.toggle('fresh', !same); // a new card starts whole, without the burning animation
+    tile.querySelectorAll('.burn .pip').forEach((p, i) => p.classList.toggle('off', i >= n));
+  }
+  const worn = `${SIDES - n}`;
+  if (tile.dataset.worn !== worn) {
+    tile.dataset.worn = worn; tile.querySelector('.slot').style.clipPath = WORN_CUT[worn];
+    tile.style.setProperty('--flap', c && c.name !== 'hex' ? cardColors(c.name).at(-1) : '');
+  }
+  tile.classList.toggle('last', n === 1);
+  tile.classList.toggle('kept', !!c?.kept);
 }
 function drawHex(cv) {
   const g = cv.getContext('2d'), w = cv.width;
@@ -2538,18 +2683,22 @@ function drawHex(cv) {
     g.beginPath(); crack.forEach(([x, y], j) => j ? g.lineTo(x * w, y * w) : g.moveTo(x * w, y * w)); g.stroke();
   }
 }
+const BURNERS = ['kindle', 'lance', 'firering', 'meteor', 'plasma'];
+const HEATED = ['fireball', 'guardflame', 'twinflame', 'frostfire', ...BURNERS]; // cards with a number that Heat raises
 // What a hand card does, at a glance: up to two icons with their number.
 function handStat(id, lv) {
-  const s = stats(id, lv), n = Math.round(s.dmg);
+  const s = stats(id, lv), n = Math.round(s.dmg), hot = heatLv() > 0;
+  const burn = ['flame', `${burnDmg()}`, hot]; // what Burn does a second; hot = raised by Heat, shown brighter
   const own = { mend: [['heal', `${Math.round(s.heal * 100)}%`]], focus: [['mana', `+${s.mp}`]], shuffle: [['cards', 'new']], empower: [['buff', `x${s.n}`]], haste: [['move', `${s.time}s`]], quick: [['cards', '5']], overcharge: [['buff', `${s.time}s`]],
     chrono: [['slow', `${s.time}s`]], coldsnap: [['slow', `${s.time}s`]], icewall: [['block', `${s.time}s`]], frostbloom: [['slow', `${s.time}s`]], wildfire: [['status', `${s.burn}s`]], overgrowth: [['slow', `${s.root}s`], ['heal', '']],
-    slam: [['area', `${Math.round((s.mul || 0) * 100)}%`], ['block', '']], stormseed: [['summon', '1']], combust: [['area', `${n}+`]], frostfire: [['area', `${n + 2}`]], frost: [['area', `${n}`], ['slow', '']], blizzard: [['area', `${n}`], ['slow', '']], sentinel: [['summon', `${n}`], ['slow', '']],
+    wildheat: [['flame', `+${s.heat / HEAT_STEP}`]], icebreak: [['area', `${BREAK_DMG}`]],
+    slam: [['area', `${Math.round((s.mul || 0) * 100)}%`], ['block', '']], stormseed: [['summon', '1']], combust: [['area', `${n}+`]], frostfire: [['area', `${n + 2}`], burn], frost: [['area', `${n}`], ['slow', '']], blizzard: [['area', `${n}`], ['slow', '']], sentinel: [['summon', `${n}`], ['slow', '']],
     snare: [['pierce', `${n}`], ['slow', '']], seed: [['area', `${n}`], ['slow', '']], insight: [['area', `${n}`], ['cards', '']], drain: [['heal', ''], ['chain', `${n}`]], blink: [['move', ''], ['area', `${n}`]], flash: [['move', ''], ['pierce', `${n}`]],
-    missile: [['target', `${n}x${s.n}`]], twinflame: [['target', `${n}x2`]], storm: [['chain', `${n}x${s.waves}`]], overload: [['chain', `${n}x${s.n}`]], blades: [['summon', `${n}`]], ward: [['block', `${s.block}`]], repulse: [['block', `${s.block}`], ['pierce', '']] }[id];
+    missile: [['target', `${n}x${s.n}`]], twinflame: [['target', `${n}x2`], burn], storm: [['chain', `${n}x${s.waves}`]], overload: [['chain', `${n}x${s.n}`]], blades: [['summon', `${n}`]], ward: [['block', `${s.block}`]], repulse: [['block', `${s.block}`], ['pierce', '']] }[id];
   if (own) return own;
   const kind = SUMMONS.includes(id) ? 'summon' : ['lightning', 'spark', 'static', 'plasma', 'shatterstorm'].includes(id) ? 'chain' : id === 'lance' ? 'pierce' : ['fireball', 'meteor', 'firering', 'shatter', 'gravity'].includes(id) ? 'area' : 'target';
-  const extra = { jolt: 'status', kindle: 'status', shard: 'slow', qfire: 'cards', wardinsight: 'cards', static: 'mana', shell: 'mana', spiked: 'pierce', glacier: 'slow', frostarmor: 'slow', livingward: 'heal', capacitor: 'chain', ember: 'target', mirror: 'echo' }[id];
-  return [...(s.dmg ? [[kind, `${n}`]] : []), ...(s.block ? [['block', `${s.block}`]] : []), ...(extra ? [[extra, '']] : [])].slice(0, 2);
+  const extra = { jolt: 'status', shard: 'slow', qfire: 'cards', wardinsight: 'cards', static: 'mana', shell: 'mana', spiked: 'pierce', glacier: 'slow', frostarmor: 'slow', livingward: 'heal', capacitor: 'chain', ember: 'target', mirror: 'echo' }[id];
+  return [...(s.dmg ? [[kind, `${n}`, hot && id === 'fireball']] : []), ...(s.block ? [['block', `${s.block}`, hot && id === 'guardflame']] : []), ...(BURNERS.includes(id) ? [burn] : []), ...(extra ? [[extra, '']] : [])].slice(0, 2);
 }
 // The outline of every card: straight sides between four thorns. i = inset, h = height at width 100, t = how far the thorns stick out.
 const thornPts = (i, h, t) => [[i, i], [i + 13, i + t], [87 - i, i + t], [100 - i, i], [100 - i - t, i + 13], [100 - i - t, h - i - 13], [100 - i, h - i], [87 - i, h - i - t], [i + 13, h - i - t], [i, h - i], [i + t, h - i - 13], [i + t, i + 13]];
@@ -2568,6 +2717,26 @@ function cardFace(el, c) {
   fitCards(el);
 }
 let handVer = -1;
+// What a card has left: small crystals just below it, one per cast. A used one is split by a crack and dull.
+// The card itself tears along: with every used crystal its edge rips further, and before the last one a corner hangs loose.
+// Points on the 100 x 140 card, clockwise. The tears stay clear of the shape, the name, the MP cost and the effect strip.
+const TEARS = {
+  top: [[56, 3], [60, 9], [57, 15], [64, 8], [66, 3]],
+  corner: [[66, 4], [74, 9], [79, 17], [87, 20], [90, 30], [97, 33]],
+  right: [[97, 52], [88, 56], [92, 60], [83, 64], [93, 66], [97, 69]],
+  left: [[3, 84], [9, 80], [6, 76], [17, 73], [8, 69], [3, 66]],
+  gash: [[3, 85], [10, 81], [7, 77], [20, 72], [9, 68], [3, 63]],
+};
+const tearCut = (top, right, left) => { // the outline that is left of the card, 15 wider all round for its thorns and cost
+  const out = (pts, edge) => pts.length ? [edge(pts[0]), ...pts, edge(pts.at(-1))] : [], T = TEARS;
+  const up = ([x]) => [x, -15], rt = ([, y]) => [115, y], lf = ([, y]) => [-15, y];
+  const head = top === 'corner' ? [up(T.corner[0]), ...T.corner, rt(T.corner.at(-1))] : [...out(top ? T.top : [], up), [115, -15]];
+  return `polygon(${[[-15, -15], ...head, ...out(right ? T.right : [], rt), [115, 165], [-15, 165], ...out(left ? T[left] : [], lf)].map(([x, y]) => `${x}% ${(y / 1.4).toFixed(1)}%`).join(',')})`;
+};
+const WORN_CUT = ['', tearCut('', true, ''), tearCut('top', true, 'left'), tearCut('corner', true, 'gash')];
+const tearRim = (name, cls) => `<path class="rim ${cls}" d="M${TEARS[name].map(p => p.join(' ')).join('L')}"/>`;
+const BURN = `<svg class="burn" viewBox="0 0 100 140" aria-hidden="true">${tearRim('right', 'w1 w2 w3')}${tearRim('top', 'w2')}${tearRim('left', 'w2')}${tearRim('corner', 'w3')}${tearRim('gash', 'w3')}<path class="flap w3" d="M66 4L87 4 100 0 96 13V33L90 30 87 20 79 17 74 9Z"/>${[0, 1, 2, 3].map(k => `<g class="pip" transform="translate(${20 + k * 20} 149.500)"><path class="whole" d="M0-8L7 0 0 8-7 0Z"/><path class="split" d="M-1.500-8L-8.500 0-2.500 7-3.500 2.500-.5 0-3-3.500ZM2.500-7L8.500 0 1.500 8 0 3.500 3 .5 .5-3Z"/></g>`).join('')}</svg>`;
+const NEXTS = 2; // how many coming cards are shown
 // Rebuilds changed tiles when the hand changes; dims cards you can't afford each frame.
 // ---- Seeing the cards move: where each card was before a change, and how it gets to its new place ----
 const handBoxes = () => [...$('hand').querySelectorAll('.hc')].filter(t => t.dataset.id && !t.classList.contains('hidden')).map(t => ({ id: t.dataset.id, q: t.getBoundingClientRect(), el: t }));
@@ -2578,13 +2747,44 @@ function ghostOf(t) {
   g.className = 'hc ghost';
   return g;
 }
-// The cast card flies to the hero. A swept or returned card goes back to the deck, at the right. New cards come from there one by one.
+// A card with no crystal left breaks: cracks run across it, it bursts into four sharp pieces, they fall.
+// Pieces are the same picture cut along the cracks (in % of the card, wide enough for its thorns).
+const RIP_LINES = 'M62-6L48 18 60 36 42 55 56 74 40 106M60 36L78 50 106 44M42 55L22 58-6 68';
+const RIP_PIECES = [ // outline, then where it flies: x, y in card sizes, turn in degrees
+  ['-20% -20%,62% -20%,62% -6%,48% 18%,60% 36%,42% 55%,22% 58%,-20% 68%', -0.45, 0.9, -50],
+  ['62% -20%,120% -20%,120% 44%,78% 50%,60% 36%,48% 18%,62% -6%', 0.5, 0.75, 65],
+  ['-20% 68%,22% 58%,42% 55%,56% 74%,40% 106%,40% 120%,-20% 120%', -0.3, 1.25, 35],
+  ['60% 36%,78% 50%,120% 44%,120% 120%,40% 120%,40% 106%,56% 74%,42% 55%', 0.35, 1.2, -40],
+];
+const RIP_HOLD = 520; // ms until the new card comes in, so the break is seen first
+function tearCard(ghost, q) {
+  ghost.querySelector('.burn')?.remove();
+  const whole = RIP_PIECES.map((_, i) => i ? ghostOf(ghost) : ghost); // copied before anything is changed
+  whole.forEach((g, i) => {
+    const [cut, x, y, turn] = RIP_PIECES[i], w = q.width, h = q.height, still = calm.matches;
+    g.classList.add('torn'); g.style.cssText = `left:${q.left}px;top:${q.top}px;width:${w}px;height:${h}px;clip-path:polygon(${cut})`;
+    g.insertAdjacentHTML('beforeend', `<svg class="rip" viewBox="0 0 100 100" preserveAspectRatio="none"><path pathLength="1" d="${RIP_LINES}"/><path pathLength="1" d="${RIP_LINES}"/></svg>`);
+    $('app').append(g);
+    const at = (px, py, r, k = 1) => still ? 'none' : `translate(${px * w}px,${py * h}px) rotate(${r}deg) scale(${k})`;
+    g.animate([
+      { transform: at(0, 0, 0), filter: 'brightness(1)', opacity: 1 },
+      { transform: at(0.03, 0, 2), offset: 0.08 }, { transform: at(-0.03, 0, -2), offset: 0.15 },
+      { transform: at(0, 0, 0, 1.06), filter: 'brightness(2.2)', offset: 0.22 },
+      { transform: at(x * 0.4, y * 0.12 - 0.22, turn * 0.25, 1.06), filter: 'brightness(1)', opacity: 1, offset: 0.42, easing: 'cubic-bezier(.5,0,.9,.6)' },
+      { transform: at(x, y, turn), filter: 'brightness(.7)', opacity: 0 },
+    ], { duration: 1000, fill: 'both' }).onfinish = () => g.remove();
+  });
+}
+// The cast card flies to the hero, a worn-out card tears. A swept or returned card goes back to the deck, at the right.
+// New cards come from Next one by one; the slot of a torn card stays empty for a moment first.
 function moveCards(before) {
-  const now = handBoxes(); if (!now.length || !now[0].q.width || calm.matches) return;
-  const deck = now.at(-1).q, shown = new Set(now.map(c => c.id)), swept = hand.swept; hand.swept = false;
+  const now = handBoxes(); if (!now.length || !now[0].q.width) return;
+  const deck = now.at(-1).q, shown = new Set(now.map(c => c.id)), swept = hand.swept, torn = hand.blown || new Set(), tornAt = [], still = calm.matches; hand.swept = false;
   let gone = 0, dealt = 0;
   for (const b of before) {
-    if (shown.has(b.id) || !b.q.width) continue;
+    if (!b.q.width) continue;
+    if (torn.has(b.id)) { tornAt.push(b.q.left); tearCard(b.ghost, b.q); continue; }
+    if (shown.has(b.id) || still) continue;
     const g = b.ghost; g.style.cssText = `left:${b.q.left}px;top:${b.q.top}px;width:${b.q.width}px;height:${b.q.height}px`;
     $('app').append(g);
     let to, time = 300, delay = 0;
@@ -2594,32 +2794,44 @@ function moveCards(before) {
     } else { to = `translate(${innerWidth - b.q.left}px,${deck.top - b.q.top}px) scale(.7) rotate(14deg)`; time = 420; delay = swept ? gone++ * 45 : 0; }
     g.animate([{ transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.55 }, { transform: to, opacity: 0 }], { duration: time, delay, easing: 'cubic-bezier(.5,0,.9,.6)', fill: 'both' }).onfinish = () => g.remove();
   }
-  hand.cast = null;
-  now.forEach((c, i) => {
-    const was = before.find(b => b.id === c.id), next = i === now.length - 1, q = c.q;
-    if (was && Math.abs(was.q.left - q.left) < 2 && Math.abs(was.q.width - q.width) < 2) return;
+  hand.cast = null; hand.blown = null;
+  for (const c of now) {
+    const was = before.find(b => b.id === c.id), next = c.el.classList.contains('next'), q = c.q;
+    if (was && Math.abs(was.q.left - q.left) < 2 && Math.abs(was.q.width - q.width) < 2 && Math.abs(was.q.top - q.top) < 20) continue;
     const from = was ? was.q : { left: innerWidth, top: deck.top, width: deck.width }, fresh = !was || (!next && was.next);
-    const delay = was ? 0 : (swept ? 200 : 60) + dealt++ * 70;
-    c.el.animate([{ transform: `translate(${from.left - q.left}px,${from.top - q.top}px) scale(${from.width / q.width})`, filter: 'brightness(1)' }, { transform: 'none', filter: fresh ? 'brightness(1.8)' : 'brightness(1)', offset: 0.7 }, { transform: 'none', filter: 'brightness(1)' }], { duration: 340, delay, easing: 'ease-out', fill: 'backwards' });
-  });
+    const wait = tornAt.length && (next || tornAt.some(x => Math.abs(x - q.left) < 4)) ? RIP_HOLD : 0;
+    const delay = wait + (was ? 0 : (swept ? 200 : 60) + dealt++ * 70), k = from.width / q.width, dx = from.left - q.left, dy = from.top - q.top;
+    if (still) { if (fresh) c.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay, fill: 'backwards' }); continue; }
+    // a dealt card grows out of Next, lifts a little on the way, flashes and settles
+    c.el.animate([
+      { transform: `translate(${dx}px,${dy}px) scale(${k})`, filter: 'brightness(1)', zIndex: 2, easing: 'cubic-bezier(.3,0,.3,1)' },
+      { transform: fresh && !next ? `translate(${dx * 0.35}px,${dy * 0.35 - 16}px) scale(${1 + (k - 1) * 0.3})` : `translate(${dx * 0.35}px,${dy * 0.35}px) scale(${1 + (k - 1) * 0.35})`, filter: 'brightness(1)', offset: 0.45 },
+      { transform: 'none', filter: fresh ? 'brightness(1.9)' : 'brightness(1)', offset: 0.75 },
+      { transform: 'none', filter: 'brightness(1)', zIndex: 2 },
+    ], { duration: fresh && !next ? 560 : 340, delay, fill: 'backwards' });
+  }
 }
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
 function handUi() {
   const box = $('hand');
   if (!hand || !run) { box.innerHTML = ''; handVer = -1; return; }
   const NS = hand.slots.length, moved = handVer !== hand.ver && state === 'room';
-  const before = moved ? handBoxes().map((b, i, all) => ({ ...b, next: i === all.length - 1, ghost: ghostOf(b.el) })) : null;
+  const before = moved ? handBoxes().map((b, i, all) => ({ ...b, next: b.el.classList.contains('next'), ghost: ghostOf(b.el) })) : null;
   if (box.children.length !== NS + 1) {
-    box.innerHTML = Array.from({ length: NS }, (_, i) => `<div class="hc${i >= HAND ? ' extra' : ''}" data-slot="${i}"><div class="slot"></div><i></i><u></u>${i >= HAND ? '<span class="nx"></span>' : ''}</div>`).join('') + '<div class="hc next"><div class="slot"></div><i></i><u></u><span class="nx">Next</span></div>';
+    box.innerHTML = Array.from({ length: NS }, (_, i) => `<div class="hc${i >= HAND ? ' extra' : ''}" data-slot="${i}"><div class="slot"></div>${BURN}<i></i><u></u>${i >= HAND ? '<span class="nx"></span>' : ''}</div>`).join('') + `<div class="nexts"><span class="nx">Next</span>${'<div class="hc next"><div class="slot"></div><i></i><u></u></div>'.repeat(NEXTS)}</div>`;
     handVer = -1;
   }
   const tiles = box.querySelectorAll('.hc');
+  if (hand.stale) { hand.stale = false; [...hand.slots, ...hand.queue.slice(0, NEXTS)].forEach((c, i) => { if (c && HEATED.includes(c.name) && tiles[i]?.dataset.id === String(c.id)) { cardFace(tiles[i], c); popHot(tiles[i]); } }); }
   if (handVer !== hand.ver) {
     handVer = hand.ver;
     hand.slots.forEach((c, i) => { if (tiles[i].dataset.id !== String(c ? c.id : '')) cardFace(tiles[i], c); else if (c && c.name === 'hex') tiles[i].querySelector('.gem').innerHTML = figures(c.hex); });
-    const nx = hand.queue[0] || null, nt = tiles[NS];
-    if (nt.dataset.id !== String(nx ? nx.id : '')) cardFace(nt, nx);
-    nt.classList.toggle('hidden', !nx);
+    for (let k = 0; k < NEXTS; k++) {
+      const nx = hand.queue[k] || null, nt = tiles[NS + k];
+      if (nt.dataset.id !== String(nx ? nx.id : '')) cardFace(nt, nx);
+      nt.classList.toggle('hidden', !nx);
+    }
+    box.querySelector('.nexts .nx').classList.toggle('hidden', !hand.queue.length);
     const ex = box.querySelector('.extra .nx'); if (ex) ex.textContent = hand.quick > 1 ? `${hand.quick} casts` : 'Last cast';
     if (moved) moveCards(before);
   }
@@ -2628,13 +2840,14 @@ function handUi() {
   [...hand.slots, hand.queue[0] || null].forEach((c, i) => {
     const t = tiles[i], p = primer && c && c.name !== 'hex' ? primeFor(primer, c.name) : null;
     t.classList.toggle('primed', !!p);
-    const u = t.querySelector('u'), txt = p ? p.name : '';
+    const u = t.querySelector(':scope > u'), txt = p ? p.name : '';
     if (u.textContent !== txt) u.textContent = txt;
   });
   hand.slots.forEach((c, i) => {
     const t = tiles[i], cool = !!c && c.cool > 0;
     t.classList.toggle('low', !!c && c.name !== 'hex' && wholeMp() < SPELLS[c.name].cost);
     t.classList.toggle('cool', cool);
+    inkUi(t, c);
     const txt = cool ? c.cool.toFixed(1) : '';
     const ie = t.querySelector('i'); if (ie.textContent !== txt) ie.textContent = txt;
   });
@@ -2664,8 +2877,8 @@ function hud() {
   $('app').classList.toggle('teach', !!run.tutorial);
   mpGems();
   superHud();
-  $('gold').textContent = `${run.gold} gold`;
-  $('floor').textContent = run.node === 'boss' ? 'Boss' : `Floor ${run.floor + 1}`;
+  $('gold').textContent = run.test ? '' : `${run.gold} gold`;
+  $('floor').textContent = run.test ? 'Test mode' : run.node === 'boss' ? 'Boss' : `Floor ${run.floor + 1}`;
   handUi(); potionUi();
   const pe = $('prime'), nowT = performance.now() / 1000;
   const list = state === 'room' && lastCast && nowT - lastCast.t < PRIME_WINDOW ? primesFrom(lastCast.name) : [];
@@ -2711,7 +2924,7 @@ function tutorialStep(ev) {
   if (!run.tutorial) return;
   if (tut === 0 && ev === 'move') { tut = 1; tip('Swipe on the right side to slash. Hits give you MP.'); }
   else if (tut === 1 && ev === 'slash') { tut = 2; tip('Draw the shape on one of your cards. You turn to the marked enemy; your aim locks when you start drawing.'); }
-  else if (tut === 2 && ev === 'cast') { tut = 3; tip('Nice! The cards button at the top shows your deck.'); setTimeout(() => { if (tut === 3) tip(''); }, 4500); }
+  else if (tut === 2 && ev === 'cast') { tut = 3; tip('Nice! Each cast burns your other cards. Hold one and slide to Keep.'); setTimeout(() => { if (tut === 3) tip(''); }, 7000); }
 }
 function relicIcon(r, size = 32) {
   return `<svg class="icon" style="width:${size}px;height:${size}px" viewBox="0 0 40 40"><path d="M20 1.500L33 7 38.500 20 33 33 20 38.500 7 33 1.500 20 7 7Z" fill="#332929" stroke="${r.color}" stroke-width="2.5"/><path d="M20 7l9 9-9 17-9-17z" fill="${r.color}" opacity=".9"/><path d="M11 16h18M20 7l-4 9 4 17 4-17z" stroke="#332929" stroke-width="1.4" fill="none" opacity=".55"/></svg>`;
@@ -2785,18 +2998,19 @@ function show(html, clear = false) {
   scr.classList.remove('hidden'); scr.classList.toggle('clear', clear); scr.scrollTop = 0; kwTip(null); deckButton();
 }
 function hideScreen() { frameTitle = ''; scr.classList.add('hidden'); scr.innerHTML = ''; kwTip(null); deckButton(); }
-function controls(on) { for (const id of ['hud', 'joyzone', 'padzone', 'handbox', 'potions']) $(id).classList.toggle('hidden', !on); if (on) { pad.resize(); } }
+function controls(on) { for (const id of ['hud', 'joyzone', 'padzone', 'inkzone', 'handbox', 'potions']) $(id).classList.toggle('hidden', !on); if (on) { pad.resize(); } }
 function on(sel, fn) { scr.querySelectorAll(sel).forEach(el => el.addEventListener('click', e => { initAudio(); fn(el, e); })); }
 
 function titleScreen() {
   state = 'title'; controls(false); clearRoom(); buildRoom('fight'); P.x = 0; P.z = 4;
   show(`<h1 class="logo">Spellbound</h1>
     <p class="lead">Draw magic with your fingertip. Fight through the dungeon, build your spell deck, and defeat the boss that rules it.</p>
-    <div class="row"><button class="btn gold" id="start">Start a run</button><button class="btn ghost" id="how">How to play</button></div>
+    <div class="row"><button class="btn gold" id="start">Start a run</button><button class="btn ghost" id="how">How to play</button>${TEST_ON ? '<button class="btn ghost" id="test">Test mode</button>' : ''}</div>
     <button id="cred">Credits</button>`, true);
   on('#start', () => elementPicker(els => { const first = !localStorage.getItem('spellbound.played'); newRun(els); run.tutorial = first; try { localStorage.setItem('spellbound.played', '1'); } catch { } tut = 0; openMap(); }));
   on('#how', howTo);
   on('#cred', credits);
+  on('#test', () => { saved = null; run = null; testMenu(); });
 }
 function credits() {
   const lines = `Characters and effects are made in code with <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> (MIT).|Glyph recognition uses the $P point-cloud recognizer (Vatavu, Anthony and Wobbrock, 2012).|Font: Metal Mania by Open Window (OFL).`.split('|');
@@ -2822,15 +3036,15 @@ function howTo() {
   const list = ['slash', 'strike', 'ward', ...ELEM_IDS.map(e => ELEMS[e].starter[0])];
   const part = (title, lines) => `<div class="page"><h3>${title}</h3><ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`;
   show(`<h2>How to play</h2><div class="cards">
-    ${part('Controls', ['Hold the left side to move.', 'Swipe on the right side to <b>slash</b>.', 'Draw a card\'s shape on the right side to cast it. The white dot is the start; numbers show the stroke order.', 'Hold a card to slow time and read it.', 'Messed up? Pull your finger out through the top of the drawing area to cancel.'])}
+    ${part('Controls', ['Hold the left side to move.', 'Swipe on the right side to <b>slash</b>.', 'Draw a card\'s shape on the right side to cast it. The white dot is the start; numbers show the stroke order.', 'Hold a card to slow time and read it. A tap over the cards only draws.', 'Messed up? Pull your finger out through the top of the drawing area to cancel.'])}
     ${part('Aiming', ['You turn to a nearby enemy by yourself. A thin ring marks which one.', 'Move toward another enemy to switch.', 'Your aim locks when you start drawing, so keep the enemy inside the fan.', 'White rings mark who gets hit.'])}
     ${part('Pillars and crates', ['They stop straight shots: yours and theirs.', 'Hide behind one, or step aside for a clear shot.', 'Meteors, seeds and vines get past them. Arcane Missiles burst on them.', 'They never stop an attack on the whole room.'])}
     ${part('Drawing', ['Cards with a second line colour need every stroke.', 'Rough drawing: 50% power.', 'Clean: 100%.', 'Near-perfect: 150%.'])}
     ${part('MP', ['White crystals, 10 at most. Cards cost 1 to 6.', '1 comes back every 2 seconds.', 'A slash gives 1 for each enemy hit (up to 3).'])}
-    ${part('Cards', ['You hold 4 cards and see the next one.', 'A cast card goes to the back of your deck.', 'After a fight, pick 1 of 3 new cards.', 'Hex cards clog your hand. Cast 2 other spells to clear one.'])}
+    ${part('Cards', ['You hold 4 cards and see the next 2.', 'Each cast burns one crystal off your other cards (white, below the card). With none left a card tears and the next one comes.', 'Waiting and slashing burn nothing.', 'Hold a card, then slide onto <b>Keep</b>: it will not tear. You can keep one at a time.', 'A cast card goes to the back of your deck.', 'After a fight, pick 1 of 3 new cards.', 'Hex cards clog your hand. Cast 2 other spells to clear one.'])}
     ${part('Icons', [['target', 'one enemy'], ['area', 'area'], ['chain', 'several enemies'], ['block', 'Block'], ['heal', 'heal'], ['slow', 'slow or stop'], ['summon', 'summon'], ['move', 'move'], ['cards', 'cards'], ['mana', 'MP'], ['buff', 'stronger']].map(([k, t]) => `${ico(k)} ${t}`))}
     ${part('Extra marks', ['Small loop: draw a card.', 'Line underneath: block.', 'Check mark: MP back.', 'Line sticking out: pierce or push.', 'Dot: burn, slow or another status.', 'Circle around it: bigger area.'])}
-    ${part('Elements', ['<b>Fire:</b> draw big for a bigger blast that costs more MP.', '<b>Lightning:</b> draw fast to hit harder.', '<b>Ice:</b> draw slowly to freeze longer.', '<b>Arcane:</b> missiles find the marked enemy and burst on cover. Wards leave a sigil trap around you.', '<b>Nature:</b> cast on the same spot again to grow the plant.'])}
+    ${part('Elements', ['<b>Fire:</b> draw big for a bigger blast that costs more MP.', '<b>Lightning:</b> draw fast to hit harder.', '<b>Ice:</b> draw slowly to freeze longer.', 'Fire builds <b>Heat</b> and Ice builds <b>Cracks</b>: the longer the fight, the stronger they get.', '<b>Arcane:</b> missiles find the marked enemy and burst on cover. Wards leave a sigil trap around you.', '<b>Nature:</b> cast on the same spot again to grow the plant.'])}
     ${part('Super and potions', ['You draw your own sigil at the start of a run.', 'When the Super bar is full, draw it to unleash both elements.', 'Tap a potion to drink it. You carry up to 3.'])}
     ${part('Keywords', KW_KEYS.map(k => `<b>${KEYWORDS[k][0]}:</b> ${KEYWORDS[k][2]}`))}
     ${part('Big enemies', ['Red skull: an attack on the whole room. Draw Guard when the ring turns gold.', 'After it, a boss is open: slash for 2 extra MP a hit. A Perfect Block keeps it open longer.', 'A boss changes at the two marks on its bar.', `Against bosses, a Guard that stops an attack gives ${GUARD_MP} MP back.`, 'Wisps float too high to slash. Shield Knights block slashes from the front. Use spells.', 'Lightning interrupts the Hollow Knight\'s Shockwave.'])}
@@ -2905,36 +3119,128 @@ function enterNode(id) {
 // ---------- rooms ----------
 function clearRoom() {
   sky.intensity = SKY; sun.intensity = SUN;
-  for (const e of enemies) e.badge?.el.remove();
+  for (const e of enemies) { e.badge?.el.remove(); e.badge?.side?.remove(); }
   for (const e of enemies) { scene.remove(e.model.g); }
   for (const b of [...shots, ...bolts]) scene.remove(b.mesh);
   for (const f of fx) scene.remove(f.obj);
   for (const a of allies) scene.remove(a.model.g);
   for (const zn of zones) (zn.meshes || []).forEach(m => scene.remove(m));
-  P.charge = 0; P.guardPay = false; P.wardMods = null; P.mirrorT = 0; wardWas = 0;
+  P.charge = 0; P.heat = 0; burnShown = 1; P.burnSpread = P.breakSpread = false; castTok = null; P.guardPay = false; P.wardMods = null; P.mirrorT = 0; wardWas = 0;
   enemies = []; shots = []; bolts = []; zones = []; allies = []; pending = []; lastCast = null; lastBlink = null; hand = null; fx.length = 0; parts.length = 0; sprites.length = 0; flights = []; P.chrono = 0; P.freeCast = 0; P.inkT = 0; P.echoNext = false; P.stoneskin = false; P.empower = 0; P.overT = 0; P.hasteT = 0; P.focusT = 0;
   if (room?.chest) scene.remove(room.chest);
   $('nums').innerHTML = ''; floaters.length = 0;
   clearInk();
   for (const e of enemies) e.intentEl = null;
 }
+// ---------- test mode ----------
+// For Redmofu, not for players: pick a deck and an opponent and fight right away. Only the try-out shows the
+// buttons, or any version opened with #test at the end of its address. A run in progress is kept and comes back.
+const TEST_ON = /試作/.test(document.title) || location.hash === '#test';
+const TEST_START = ['strike', 'strike', 'strike', 'strike', 'ward', 'ward', 'fireball', 'frost'];
+const TEST_DECKS = {
+  both: { name: 'Fire + Ice', els: ['fire', 'ice'], deck: ['strike', 'strike', 'ward', 'ward', 'fireball', 'frost', 'kindle', 'kindle', 'lance', 'qfire', 'shard', 'shard', 'coldsnap', 'insight'], tip: 'Burning adds Heat to your flame. Ice cards add Cracks, and the 3rd Breaks.' },
+  fire: { name: 'Fire', els: ['fire', 'ice'], deck: ['strike', 'strike', 'ward', 'ward', 'fireball', 'fireball', 'kindle', 'kindle', 'lance', 'guardflame', 'qfire', 'wildheat'], tip: 'Kindle and Fire Lance add Heat. Every 3 Heat, Burn and Fireball hit harder.' },
+  ice: { name: 'Ice', els: ['fire', 'ice'], deck: ['strike', 'strike', 'ward', 'ward', 'frost', 'shard', 'shard', 'coldsnap', 'insight', 'frostarmor', 'shatter', 'icebreak'], tip: 'Each Ice card adds a Crack. The 3rd Breaks, harder every time.' },
+  starter: { name: 'Starter', els: ['fire', 'ice'], deck: TEST_START, tip: '' },
+};
+const TEST_FIGHTS = {
+  practice: { name: 'Practice targets', text: "They don't attack or die", kind: 'practice', row: 0, waves: [] },
+  early: { name: 'Early fight', text: 'Floor 1', kind: 'fight', row: 0 }, late: { name: 'Late fight', text: 'Floor 6', kind: 'fight', row: 5 },
+  knight: { name: 'Hollow Knight', text: 'Elite', kind: 'elite', row: 4, waves: [['knight']] }, golem: { name: 'Glyph Golem', text: 'Elite', kind: 'elite', row: 4, waves: [['golem']] }, twins: { name: 'Fire & Ice Twins', text: 'Elite', kind: 'elite', row: 4, waves: [['twinFire', 'twinIce']] },
+  ...Object.fromEntries(Object.entries(BOSSES).map(([id, b]) => [id, { name: b.name.replace(/^The /, ''), text: 'Boss', kind: 'boss', row: ROWS, waves: [[id]] }])),
+};
+const TEST_MAX = 30;
+let testCfg = { els: ['fire', 'ice'], deck: [...TEST_DECKS.both.deck], safe: true, mp: false };
+try {
+  const t = JSON.parse(localStorage.getItem('spellbound.test') || 'null');
+  if (t && Array.isArray(t.deck) && Array.isArray(t.els)) testCfg = { els: t.els.length === 2 && t.els.every(e => ELEMS[e]) ? t.els : testCfg.els, deck: t.deck.filter(c => SPELLS[cBase(c)] && SPELLS[cBase(c)].tier >= 0), safe: !!t.safe, mp: !!t.mp };
+} catch { }
+let testKept = null; // the real run, as it was on the map
+const testSave = () => { if (run?.test) run.test = testCfg; try { localStorage.setItem('spellbound.test', JSON.stringify(testCfg)); } catch { } };
+const testPreset = () => Object.values(TEST_DECKS).find(d => [...d.deck].sort().join() === [...testCfg.deck].sort().join());
+// resume: set when opened from a paused test fight. note: what happened in the last one.
+function testMenu(resume, note = '') {
+  if (!run?.test) testKept = saved ? JSON.parse(JSON.stringify(saved)) : null;
+  if (!resume) { controls(false); $('bossbar').classList.add('hidden'); tip(''); state = 'test'; }
+  const chip = (attr, id, name, text, on) => `<button class="tchip${on ? ' on' : ''}" ${attr}="${id}"${attr === 'data-opt' ? ` aria-pressed="${!!on}"` : ''}><b>${esc(name)}</b>${text ? `<small>${esc(text)}</small>` : ''}</button>`;
+  const now = testPreset();
+  show(`<h2>Test mode</h2><p>${esc(note || 'Tap an opponent to start. Your real run is not touched.')}</p>
+    <div class="testm">
+      <h3>Deck: ${testCfg.deck.length} cards</h3><div class="tchips">${Object.entries(TEST_DECKS).map(([id, d]) => chip('data-deck', id, d.name, '', d === now)).join('')}<button class="tchip edit" id="tedit"><b>${now ? 'Change cards' : 'My deck: change cards'}</b></button></div>
+      <h3>Fight</h3><div class="tchips">${Object.entries(TEST_FIGHTS).map(([id, f]) => chip('data-fight', id, f.name, f.text)).join('')}</div>
+      <h3>Help</h3><div class="tchips">${chip('data-opt', 'safe', `No damage: ${testCfg.safe ? 'on' : 'off'}`, '', testCfg.safe)}${chip('data-opt', 'mp', `Endless MP: ${testCfg.mp ? 'on' : 'off'}`, '', testCfg.mp)}</div>
+    </div>
+    <div class="row">${resume ? '<button class="btn gold" id="tresume">Back to the fight</button>' : ''}<button class="btn ghost" id="tleave">${testKept ? 'Back to my run' : 'Title'}</button></div>`);
+  on('[data-deck]', el => { const d = TEST_DECKS[el.dataset.deck]; testCfg.els = [...d.els]; testCfg.deck = [...d.deck]; testSave(); testMenu(resume, note); });
+  on('[data-opt]', el => { testCfg[el.dataset.opt] = !testCfg[el.dataset.opt]; testSave(); testMenu(resume, note); });
+  on('[data-fight]', el => testFight(el.dataset.fight));
+  on('#tedit', () => testCards(() => testMenu(resume, note)));
+  on('#tresume', () => resume());
+  on('#tleave', () => { paused = false; const back = testKept; testKept = null; run = back; if (run) openMap(); else titleScreen(); });
+}
+// Every card of the game with a minus and a plus, one element at a time. Tap a name to read the card.
+let testTab = 'fire';
+function testCards(back) {
+  const tabs = [...ELEM_IDS, 'fusion', 'neutral'], ofTab = id => { const sp = SPELLS[id]; return sp.pair ? 'fusion' : ELEMS[sp.el] ? sp.el : 'neutral'; };
+  const list = Object.keys(SPELLS).filter(id => SPELLS[id].tier > 0 && ofTab(id) === testTab).sort((a, b) => SPELLS[a].cost - SPELLS[b].cost);
+  const count = id => testCfg.deck.filter(c => cBase(c) === id).length;
+  show(`<h2>Test deck</h2><p>${testCfg.deck.length} cards${testCfg.deck.length >= TEST_MAX ? ', the most it can hold' : ''}. Tap a name to read the card.</p>
+    <div class="testm"><div class="tchips tabs">${tabs.map(t => `<button class="tchip${t === testTab ? ' on' : ''}" data-tab="${t}"><b>${ELEMS[t]?.name || t[0].toUpperCase() + t.slice(1)}</b></button>`).join('')}</div>
+    <div class="tcards">${list.map(id => `<div class="tcard${count(id) ? ' in' : ''}" style="--c:${cardColors(id)[0]}"><button class="tname" data-see="${id}">${esc(SPELLS[id].name)}</button><button class="tstep" data-less="${id}" aria-label="Remove ${esc(SPELLS[id].name)}" ${count(id) ? '' : 'disabled'}>-</button><b>${count(id)}</b><button class="tstep" data-more="${id}" aria-label="Add ${esc(SPELLS[id].name)}" ${testCfg.deck.length >= TEST_MAX ? 'disabled' : ''}>+</button></div>`).join('')}</div></div>
+    <div class="row"><button class="btn gold" id="tdone">Done</button><button class="btn ghost" id="tclear">Remove all</button></div>`);
+  const again = () => { testSave(); testCards(back); };
+  on('[data-tab]', el => { testTab = el.dataset.tab; testCards(back); scr.querySelector('.body').scrollTop = 0; });
+  on('[data-see]', el => zoomCard({ learn: el.dataset.see, title: SPELLS[el.dataset.see].name }));
+  on('[data-more]', el => { testCfg.deck.push(el.dataset.more); again(); });
+  on('[data-less]', el => { testCfg.deck.splice(testCfg.deck.findLastIndex(c => cBase(c) === el.dataset.less), 1); again(); });
+  on('#tclear', () => { testCfg.deck = []; again(); });
+  on('#tdone', () => {
+    if (!testCfg.deck.length) testCfg.deck = [...TEST_START];
+    // the two elements used most: they decide the Golem's weakness
+    const n = el => testCfg.deck.filter(c => { const sp = SPELLS[cBase(c)]; return sp.el === el || sp.pair?.split('+').includes(el); }).length;
+    testCfg.els = [...ELEM_IDS].sort((a, b) => n(b) - n(a)).slice(0, 2); testSave(); back();
+  });
+}
+function testFight(id) {
+  const f = TEST_FIGHTS[id];
+  newRun(testCfg.els);
+  Object.assign(run, { test: testCfg, deck: [...testCfg.deck], tutorial: false, inkTip: false, potions: [], floor: f.row, gold: 0 });
+  for (const c of run.deck) run.spells[cBase(c)] = 1;
+  if (f.kind === 'boss') { run.boss = id; run.node = 'boss'; }
+  if (f.kind === 'elite') eliteName = f.name;
+  run.mp = run.maxMp;
+  startRoom(f.kind, f.row, { waves: f.waves?.map(w => [...w]) });
+  if (f.kind !== 'practice') return;
+  for (const [x, z] of [[0, -1], [-1.9, -2.4], [1.9, -2.4]]) spawnEnemy('dummy', x, z);
+  const hint = testPreset()?.tip, r = room;
+  if (hint) { tip(hint); setTimeout(() => { if (room === r) tip(''); }, 9000); }
+}
+function testOver(text) {
+  const r = room, secs = Math.round(r.time || 0);
+  setTimeout(() => { if (room === r && run?.test && state !== 'test') { paused = false; testMenu(null, `${text} after ${secs} s.`); } }, 1300);
+}
+
 function startRoom(kind, row, opts = {}) {
   clearRoom(); hideScreen();
   state = 'room'; paused = false;
   buildRoom(kind);
   P.x = 0; P.z = RH / 2 - 3; P.fx = 0; P.fz = -1; P.foe = null; P.slashTurn = 0; P.locked = false; P.inv = 0; P.ward = 0; P.block = 0;
   run.mp = Math.max(run.mp, Math.round(run.maxMp * 0.6));
-  room.waves = encounter(kind, row);
+  room.waves = opts.waves || encounter(kind, row);
   room.bonusGold = opts.bonusGold || 0;
   room.waveT = 0.8;
   initHand(); controls(true); hud();
   if (kind === 'boss') setupBossBar();
   else if (kind === 'elite') banner('Elite', eliteName || 'Hollow Knight');
-  else banner(`Floor ${row + 1}`);
+  else banner(kind === 'practice' ? 'Practice' : `Floor ${row + 1}`);
+  calmT = VOLLEY.first;
+  if (run.inkTip == null && !run.tutorial) run.inkTip = true;
+  if (run.inkTip) tip('Each cast burns your other cards. Hold one and slide to Keep.');
   if (run.tutorial) { tut = 0; tip('Hold the left side and drag to move.'); }
 }
 function roomCleared() {
   room.cleared = true;
+  if (run.test) { banner('Cleared!'); sfx('win'); testOver('Won'); return; }
   run.rooms++;
   banner('Room cleared!');
   sfx('win');
@@ -2970,6 +3276,10 @@ function spellOption(name) {
 }
 // Three different cards to pick from: new spells more likely than copies.
 const RAR_W = { starter: 1.5, common: 6, uncommon: 3, rare: 1 };
+// The cards that build an element's growth. While the deck has none for an element of the run, every
+// choice of 3 includes one, so luck cannot keep Heat or Cracks out of a run.
+const BUILDERS = { fire: ['kindle', 'lance', 'twinflame', 'firering'], ice: ['shard', 'coldsnap', 'insight', 'frostarmor'] };
+const missingGrowth = () => (run.elements || []).filter(el => BUILDERS[el] && !run.deck.some(c => BUILDERS[el].includes(cBase(c))));
 function cardChoices(n) {
   const pool = poolFor().map(id => {
     const sp = SPELLS[id];
@@ -2978,13 +3288,15 @@ function cardChoices(n) {
     return [id, w];
   });
   const out = [];
-  while (out.length < n) {
-    const left = pool.filter(([id, w]) => w > 0 && !out.includes(id));
-    if (!left.length) break;
+  const draw = ok => {
+    const left = pool.filter(([id, w]) => w > 0 && !out.includes(id) && ok(id));
+    if (!left.length) return false;
     let t = Math.random() * left.reduce((a, x) => a + x[1], 0);
-    out.push(left.find(x => (t -= x[1]) < 0)[0]);
-  }
-  return out;
+    out.push(left.find(x => (t -= x[1]) < 0)[0]); return true;
+  };
+  if (n >= 3) for (const el of missingGrowth()) draw(id => BUILDERS[el].includes(id));
+  while (out.length < n && draw(() => true));
+  return shuffle(out);
 }
 const cardPrice = id => { const sp = SPELLS[id]; return sp.pair || sp.rar === 'rare' ? randi(110, 130) : sp.rar === 'uncommon' ? randi(70, 85) : randi(45, 58); };
 const runeItem = (spell, r) => ({ face: 'rune', title: r.name, kind: SPELLS[spell].name, desc: r.desc, color: SPELLS[spell].color, glyph: spell });
@@ -3094,7 +3406,10 @@ const potionBottle = id => `<span class="bottle" style="--c:${POTIONS[id].color}
 const KEYWORDS = {
   perfectblock: ['Perfect Block', 'perfect block', 'Guard right before a big attack: no damage, hits back, full MP.'],
   perfect: ['Perfect', 'perfect', 'Neat drawing: 150% power.'],
-  burn: ['Burn', 'burn(?:s|ing|ed)?', '1 damage a second.'],
+  burn: ['Burn', 'burn(?:s|ing|ed)?', '1 damage a second, +1 for every 3 Heat.'],
+  heat: ['Heat', 'heat', 'Every 3 make Burn hit 1 harder, all fight. +1 when a card Burns an enemy.'],
+  crack: ['Crack', 'crack(?:s|ed)?', 'Ice cards that Slow or Freeze add 1. The 3rd Breaks.'],
+  break: ['Break', 'breaks?', `Deals ${BREAK_DMG}, and ${BREAK_UP} more each time on that enemy.`],
   freeze: ['Freeze', 'freez(?:e|es|ing)|frozen', "Can't move or attack."],
   slow: ['Slow', 'slow(?:s|ed|ing)?', 'Half speed.'],
   root: ['Root', 'root(?:s|ed|ing)?', "Can't move, but can attack."],
@@ -3119,8 +3434,16 @@ function kwKeys(text, kind) {
   for (const m of String(text).matchAll(KW_RE)) found.add(KW_KEYS[m.slice(1).findIndex(x => x !== undefined)]);
   return [...found];
 }
+// A spell's keywords, plus the growth its Burn, Slow or Freeze feeds even if the card does not name it.
+function spellKeys(id, lv = 1) {
+  const keys = kwKeys(statLine(id, lv)), el = SPELLS[id].pair || SPELLS[id].el || '', put = (k, when) => { if (when && !keys.includes(k)) keys.push(k); };
+  put('heat', keys.includes('burn') && el.includes('fire'));
+  put('crack', el.includes('ice') && (keys.includes('slow') || keys.includes('freeze')));
+  put('break', keys.includes('crack'));
+  return keys;
+}
 const kwBox = keys => keys.length ? `<div class="kws">${keys.map(k => { const [word, text] = KINDS[k] || [KEYWORDS[k][0], KEYWORDS[k][2]]; return `<div><b>${word}</b> ${text}</div>`; }).join('')}</div>` : '';
-const cardKeys = o => o.learn ? kwKeys(statLine(o.learn, o.lv || 1)) : kwKeys(o.desc, o.face);
+const cardKeys = o => o.learn ? spellKeys(o.learn, o.lv || 1) : kwKeys(o.desc, o.face);
 // PC: point at a card (or reach it with Tab) and the box opens beside it.
 const canHover = matchMedia('(hover:hover)');
 function kwTip(el) {
@@ -3178,7 +3501,7 @@ function spellCard(id, o = {}) {
   return cardHtml({ ...o, keys: cardKeys({ ...o, learn: id }), cls: ` spell${rarClass(id)}${o.hand ? ' inhand' : ''}`, color, color2, faces: [id, kind], title: o.title || sp.name,
     gem: `<span class="gem${o.lv === 2 ? ' up' : ''}" title="MP cost">${figures(o.gem ?? sp.cost)}</span>`,
     art: `${cardPic(id)}<canvas class="gl" width="200" height="200"${o.hand ? '' : ` data-g="${id}" data-ink="1"`}></canvas>${o.hand ? '' : `<canvas class="fx" width="150" height="150" data-fx="${id}"></canvas>${tryBtn(id)}`}`,
-    strip: id === 'hex' ? '' : handStat(id, o.lv || 1).map(([k, n]) => `<span>${ico(k)}${n ? `<b>${figures(n)}</b>` : ''}</span>`).join(''),
+    strip: id === 'hex' ? '' : handStat(id, o.lv || 1).map(([k, n, hot]) => `<span${hot ? ' class="hot"' : ''}>${ico(k)}${n ? `<b>${figures(n)}</b>` : ''}</span>`).join(''),
     kind: `${el}${sp.rar && !sp.support ? `<span class="rar"> · ${sp.rar}</span>` : ''}${o.note ? ` · ${esc(o.note)}` : ''}`,
     text: o.hand ? '' : effectLines(o.up ? upText(id) : kw(statLine(id, o.lv || 1))) });
 }
@@ -3418,7 +3741,8 @@ function spellbook(back) {
     ${page(`Combos: ${combosFound.size} of ${Object.keys(PRIMES).length} found`, `Cast two spells within ${PRIME_WINDOW} seconds, and the first changes the second.${hinted.length ? ` Try starting with ${hinted.join(' or ')}.` : ''}`)}
     <div class="cards">${Object.entries(PRIMES).filter(([k]) => combosFound.has(k)).map(([k, p]) => { const [a, b] = k.split('>'); return `<div class="card"><span class="k">${SPELLS[a].name} + ${b === '*' ? 'any spell' : SPELLS[b].name}</span><span class="t">${esc(p.name)}</span><span class="d">${kw(p.desc)}</span></div>`; }).join('')}</div>
     ${mine.length ? `<h2 ${small}>Relics, runes and auto-combos</h2><div class="deal">${mine.map(o => itemCard({ ...o, still: true })).join('')}</div>` : ''}
-    <div class="row"><button class="btn gold" id="close">Close</button><button class="btn ghost" id="snd">${muted ? 'Sound: off' : 'Sound: on'}</button>${prev === 'room' ? '<button class="btn ghost" id="quit">Abandon run</button>' : ''}</div>`);
+    <div class="row"><button class="btn gold" id="close">Close</button><button class="btn ghost" id="snd">${muted ? 'Sound: off' : 'Sound: on'}</button>${prev === 'room' ? '<button class="btn ghost" id="quit">Abandon run</button>' : ''}${TEST_ON ? '<button class="btn ghost" id="test">Test mode</button>' : ''}</div>`);
+  on('#test', () => { bookReturn = null; paused = false; clearRoom(); testMenu(); });
   paintCards(scr);
   on('.deal button.spellc:not(.item)', el => zoomCard(bookCard(known.filter(x => x !== 'slash')[[...el.parentNode.children].indexOf(el) - 1])));
   on('#snd', el => { muted = !muted; el.textContent = muted ? 'Sound: off' : 'Sound: on'; });
@@ -3451,6 +3775,7 @@ $('deckbtn').addEventListener('click', openDeck);
 function resumeFromBook() { const f = bookReturn; bookReturn = null; paused = false; f ? f() : openMap(); }
 
 function gameOver() {
+  if (run.test) { state = 'dead'; controls(false); testOver('You fell'); return; }
   state = 'dead'; saved = null;
   setTimeout(() => {
     controls(false);
@@ -3463,6 +3788,7 @@ function gameOver() {
 }
 function victory() {
   if (state !== 'room') return;
+  if (run.test) { testOver('Won'); return; }
   state = 'won'; saved = null; controls(false); sfx('win');
   const mins = Math.round((Date.now() - run.start) / 60000);
   show(`<h1>Victory!</h1><div class="page"><p>You defeated ${esc(BOSSES[bossId()].name)}.</p>
@@ -3472,7 +3798,7 @@ function victory() {
 }
 
 $('deckhud').addEventListener('click', openDeck);
-$('menubtn').addEventListener('click', () => { if (state === 'room') spellbook(); });
+$('menubtn').addEventListener('click', () => { if (state !== 'room') return; if (run.test) { paused = true; controls(false); testMenu(() => { paused = false; hideScreen(); controls(true); if (room.kind === 'boss') $('bossbar').classList.remove('hidden'); }); } else spellbook(); });
 
 // =====================================================================
 // Update
@@ -3495,6 +3821,7 @@ function slideRound(e, dt) {
   const v = Math.min(3, Math.hypot(e.vx, e.vz)) * 0.8 * dt; e.x += -oz / d * f * v; e.z += ox / d * f * v;
 }
 const upd = {
+  dummy(e) { e.vx = e.vz = 0; },
   slime(e, dt, dx, dz, d) {
     e.t += dt;
     if (e.state === 'move') {
@@ -3634,7 +3961,7 @@ function updateAlly(a, dt, t) {
       a.cd = a.s.rate;
       const near = enemies.filter(e => !e.dead && Math.hypot(e.x - a.x, e.z - a.z) < a.s.range + e.r);
       for (const e of near) {
-        hurtEnemy(e, a.s.dmg, '#9eede3'); e.slowT = a.s.rate + 0.7;
+        hurtEnemy(e, a.s.dmg, '#9eede3'); e.slowT = a.s.rate + 0.7; if (!a.hit?.has(e)) { (a.hit ||= new Set()).add(e); crack(e); }
         const dx = e.x - a.x, dz = e.z - a.z;
         for (let k = 0; k < 4; k++) emit(a.x + dx * k / 4, 1, a.z + dz * k / 4, { n: 1, color: '#dbf2ef', speed: 0.8, up: 0.3, life: 0.35, size: 0.3, grav: 0 });
       }
@@ -3845,13 +4172,87 @@ function weakChip(e) {
 }
 // The hero wears the same heart, and a shield with the Block that is left.
 const SHIELD = 'M20 3L36 8v12c0 8-7 13-16 17C11 33 4 28 4 20V8z';
+// Growth. The hero's flame fills up in thirds and says how much harder Burn hits ("+1"); a burning enemy's flame says what Burn deals a second.
+const FLAME = 'M21 2L29 13L34 9L36 25L30 35L20 39L10 35L4 25L8 14L14 19Z';
+// An enemy's ice: three spikes. The 1st and 2nd Crack snap a side spike off, the 3rd bursts it all.
+const ICE = { left: 'M13 39L1 25L3 9L13 21Z', mid: 'M12 39L11 14L20 0L29 14L28 39Z', right: 'M27 39L27 21L38 12L39 27Z' };
+let growId = 0;
+function flameChip(cls) {
+  const el = document.createElement('span'), id = `gc${++growId}`; el.className = cls;
+  el.innerHTML = `<svg viewBox="0 0 40 40"><clipPath id="${id}"><path d="${FLAME}"/></clipPath><path class="empty" d="${FLAME}"/><g clip-path="url(#${id})"><rect width="40" height="40"/><path class="notch" d="M0 14.500H40M0 27H40"/></g><path class="edge" d="${FLAME}"/></svg><b></b>`;
+  return el;
+}
+const chipText = (el, v) => { const b = el.querySelector('b'); if (b.textContent !== `${v}`) b.textContent = v; };
+const grow = lv => 1 + Math.min(lv, 4) * 0.12; // flames get bigger with every step, up to a point
+// The Burn a burning enemy takes each second. It changes when the sparks of a new step arrive (heatFlight).
+let burnShown = 1;
+// A boss wears its heart on the bar at the top, but its flame and ice at its feet, where the eyes are and nothing covers them.
+function chipHome(e) {
+  const b = e.badge; if (!e.def.boss) return b.el;
+  if (!b.side) { b.side = document.createElement('div'); b.side.className = 'badge side'; $('nums').appendChild(b.side); }
+  return b.side;
+}
+function placeBadge(el, e, w, h) {
+  vtmp.set(e.x, 0, e.z + e.r).project(camera);
+  el.style.transform = `translate(${(vtmp.x * 0.5 + 0.5) * w}px,${(-vtmp.y * 0.5 + 0.5) * h}px) translate(-50%,-30%)`;
+  el.style.zIndex = Math.round((1 - vtmp.y) * 500); // nearer enemies' badges on top
+}
+function burnChip(e) {
+  const b = e.badge, on = e.burn > 0;
+  if (!b.brn) { if (!on) return; b.brn = flameChip('brn'); chipHome(e).insertBefore(b.brn, e.def.boss ? b.crk || null : b.heart); b.burning = false; }
+  if (b.burning !== on) { b.burning = on; b.brn.classList.toggle('hidden', !on); if (on) popBadge(b.brn, 1.5, 320); }
+  if (on && b.brnV !== burnShown) { b.brnV = burnShown; chipText(b.brn, burnShown); b.brn.style.setProperty('--k', grow(burnShown - 1)); }
+}
+function crackChip(e) {
+  const b = e.badge;
+  if (!b.crk) {
+    b.crk = document.createElement('span'); b.crk.className = 'crk';
+    b.crk.innerHTML = `<svg viewBox="0 0 40 40"><g class="left"><path d="${ICE.left}"/></g><g class="right"><path d="${ICE.right}"/></g><g class="mid"><path d="${ICE.mid}"/><path class="lit" d="M20 2L13 15L14 38L19 38Z"/><path class="split s1" d="M11 15L17 11L16 17L22 13"/><path class="split s2" d="M29 17L23 20L26 23L19 27"/></g></svg><b></b>`;
+    chipHome(e).insertBefore(b.crk, e.def.boss ? null : b.heart); popBadge(b.crk, 1.5, 320);
+  }
+  if (b.crk.dataset.n !== `${e.cracks || 0}`) b.crk.dataset.n = e.cracks || 0;
+  chipText(b.crk, e.cracks === CRACKS - 1 ? `-${breakDmg(e)}` : ''); // only when the next Crack Breaks, and below the ice: the build-up must stay visible
+}
+// The third Crack: the pieces fly off the badge, then the ice grows back whole with the next, higher number.
+function iceBurst(e) {
+  const c = e.badge?.crk; if (!c || calm.matches) return;
+  const q = c.getBoundingClientRect(); if (!q.width) return;
+  [[ICE.left, -34, -14, -120], [ICE.mid, -6, -42, 80], [ICE.right, 34, -16, 130], ['M12 39L11 26L20 20Z', -26, 24, 160], ['M28 39L20 22L29 24Z', 26, 26, -160]].forEach(([d, x, y, turn]) => {
+    const g = document.createElement('div'); g.className = 'chipbit ice'; g.style.cssText = `left:${q.left}px;top:${q.top}px;width:${q.width}px;height:${q.height}px`;
+    g.innerHTML = `<svg viewBox="0 0 40 40"><path d="${d}"/></svg>`; $('nums').append(g);
+    g.animate([{ transform: 'scale(1.3)', filter: 'brightness(2)' }, { transform: `translate(${x * 1.5}px,${y * 1.5}px) rotate(${turn}deg) scale(1.5)`, opacity: 1, offset: 0.6 }, { transform: `translate(${x * 1.8}px,${y * 1.5 + 30}px) rotate(${turn * 1.4}deg) scale(1)`, opacity: 0 }], { duration: 750, easing: 'cubic-bezier(.1,.7,.4,1)' }).onfinish = () => g.remove();
+  });
+  c.getAnimations().forEach(a => a instanceof CSSAnimation || a.cancel());
+  c.animate([{ transform: 'scale(0)' }, { transform: 'scale(0)', offset: 0.55 }, { transform: 'scale(1.9)', filter: 'brightness(2)', offset: 0.72 }, { transform: 'none' }], { duration: 800, easing: 'ease-out' });
+}
+// A new step of Heat: sparks fly from the hero's flame to everything that just got stronger, and the numbers there go up as they land.
+function heatFlight() {
+  const land = () => { burnShown = burnDmg(); if (hand) hand.stale = true; };
+  const from = heroB?.heat.getBoundingClientRect();
+  if (calm.matches || !from?.width) { land(); return; }
+  const to = enemies.filter(e => !e.dead && e.burn > 0 && e.badge).map(e => e.badge.brn || e.badge.heart);
+  $('hand').querySelectorAll('.hc:not(.next)').forEach((t, i) => { if (HEATED.includes(hand?.slots[i]?.name)) to.push(t.querySelector('.strip') || t); });
+  for (const t of to) {
+    const q = t.getBoundingClientRect(); if (!q.width) continue;
+    const x = q.left + q.width / 2 - from.left - from.width / 2, y = q.top + q.height / 2 - from.top - from.height / 2;
+    const g = document.createElement('div'); g.className = 'chipbit fire'; g.style.cssText = `left:${from.left}px;top:${from.top}px;width:${from.width}px;height:${from.height}px`;
+    g.innerHTML = `<svg viewBox="0 0 40 40"><path d="${FLAME}"/></svg>`; $('app').append(g);
+    g.animate([{ transform: 'scale(1.2)' }, { transform: `translate(${x * 0.4}px,${y * 0.4 - 26}px) scale(.95)`, offset: 0.5 }, { transform: `translate(${x}px,${y}px) scale(.6)` }], { duration: 460, easing: 'ease-in' }).onfinish = () => g.remove();
+  }
+  setTimeout(land, 440);
+}
+function popHot(tile) {
+  if (state !== 'room') return;
+  tile.querySelectorAll('.hot').forEach(h => h.animate([{ transform: 'scale(2.1)', filter: 'brightness(1.6)' }, { transform: 'scale(1.5)', offset: 0.5 }, { transform: 'none' }], { duration: 700, easing: 'ease-out' }));
+}
 let heroB = null;
 function makeHeroBadge() {
   const el = document.createElement('div');
   el.className = 'badge hero';
   el.innerHTML = `<span class="blk hidden"><svg viewBox="0 0 40 40"><path d="${SHIELD}"/></svg><b></b></span><span class="hp"><svg viewBox="0 0 40 40"><clipPath id="hchero"><path d="${HEART}"/></clipPath><path class="empty" d="${HEART}"/><g clip-path="url(#hchero)"><rect width="40" height="40"/></g><path class="edge" d="${HEART}"/></svg><b></b></span>`;
   $('nums').appendChild(el);
-  heroB = { el, blk: el.querySelector('.blk'), heart: el.querySelector('.hp'), fill: el.querySelector('rect'), hp: null, max: 0, block: 0 };
+  const heat = flameChip('heat hidden'); el.prepend(heat);
+  heroB = { el, heat, heatV: 0, blk: el.querySelector('.blk'), heart: el.querySelector('.hp'), fill: el.querySelector('rect'), hp: null, max: 0, block: 0 };
 }
 function updateHeroBadge(w, h) {
   if (!run || state !== 'room') { heroB?.el.classList.add('hidden'); $('hurt').classList.remove('low'); return; }
@@ -3871,6 +4272,14 @@ function updateHeroBadge(w, h) {
     b.blk.classList.toggle('hidden', !block); b.blk.querySelector('b').textContent = block;
     popBadge(b.blk, 1.5, 320); b.block = block;
   }
+  const heat = P.heat || 0;
+  if (b.heatV !== heat) {
+    b.heat.classList.toggle('hidden', !heat); 
+    const lv = heatLv(), part = heat % HEAT_STEP / HEAT_STEP || (heat ? 1 : 0); // full right after a step, then it fills up again
+    chipText(b.heat, lv ? `+${lv}` : ''); b.heat.querySelector('rect').style.transform = `translateY(${2 + 37 * (1 - part)}px)`; b.heat.style.setProperty('--k', grow(lv));
+    if (heat) popBadge(b.heat, Math.floor(heat / HEAT_STEP) > Math.floor(b.heatV / HEAT_STEP) ? 2.1 : 1.5, 380);
+    b.heatV = heat;
+  }
   vtmp.set(P.x, 0, P.z + 0.55).project(camera);
   b.el.style.transform = `translate(${(vtmp.x * 0.5 + 0.5) * w}px,${(-vtmp.y * 0.5 + 0.5) * h}px) translate(-50%,-20%)`;
 }
@@ -3882,14 +4291,14 @@ function updateBadges() {
     if (!e.badge) makeBadge(e);
     const b = e.badge, v = `${e.dmg}/${e.hp}/${e.maxHp}`;
     if (e.type === 'golem' && e.weakEl) weakChip(e);
+    burnChip(e);
+    if (e.cracks || e.breaks) crackChip(e);
     if (b.v !== v) {
+      if (e.type === 'dummy') b.el.querySelector('.atk').classList.add('hidden');
       b.v = v; b.atk.textContent = e.dmg; b.hp.textContent = Math.max(0, e.hp);
       b.fill.style.transform = `translateY(${4 + 31 * (1 - clamp(e.hp / e.maxHp, 0, 1))}px)`; // the red drains out of the heart
     }
-    if (e.def.boss) continue;
-    vtmp.set(e.x, 0, e.z + e.r).project(camera);
-    b.el.style.transform = `translate(${(vtmp.x * 0.5 + 0.5) * w}px,${(-vtmp.y * 0.5 + 0.5) * h}px) translate(-50%,-30%)`;
-    b.el.style.zIndex = Math.round((1 - vtmp.y) * 500); // nearer enemies' badges on top
+    if (!e.def.boss) placeBadge(b.el, e, w, h); else if (b.side) placeBadge(b.side, e, w, h);
   }
 }
 function badgeHit(e) { if (e.badge) popBadge(e.badge.heart, 1.55, 320); }
@@ -3900,7 +4309,7 @@ function popBadge(el, size, duration) {
 // The last heart pops where the enemy stood.
 function removeBadge(e) {
   const b = e.badge; if (!b) return;
-  e.badge = null; b.hp.textContent = 0; b.fill.style.transform = 'translateY(40px)';
+  e.badge = null; b.side?.remove(); b.hp.textContent = 0; b.fill.style.transform = 'translateY(40px)';
   b.heart.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(1.7)', opacity: 0 }], { duration: 300, fill: 'forwards' });
   setTimeout(() => b.el.remove(), 280);
 }
@@ -3911,9 +4320,10 @@ function intentHtml(kind) {
 function updateIntents() {
   const w = innerWidth, h = innerHeight, nowT = performance.now() / 1000;
   for (const e of enemies) {
-    if (!(e.def.elite || e.def.boss || e.def.shield || e.def.intent)) continue;
+    if (!(e.def.elite || e.def.boss || e.def.shield || e.def.intent || e.turn != null || e.intentEl)) continue;
     let kind = null, fill = 0;
-    if (e.bigLeft > 0) { kind = 'big'; fill = 1 - e.bigLeft / e.bigLen; }
+    if (e.turn != null) { kind = { hexer: 'hex', ink: 'ink', leech: 'drain' }[e.type] || 'atk'; fill = 1 - Math.max(0, e.turn) / e.turnLen; }
+    else if (e.bigLeft > 0) { kind = 'big'; fill = 1 - e.bigLeft / e.bigLen; }
     else if (BOSS_INTENT[e.type]) ({ kind = null, fill = 0 } = BOSS_INTENT[e.type](e) || {});
     else if (e.type === 'knight' && e.state === 'wind') { kind = 'atk'; fill = 1 - e.st / 0.8; }
     else if (e.type === 'shield' && e.cd < 1 && Math.hypot(P.x - e.x, P.z - e.z) < 3) { kind = 'atk'; fill = 1 - Math.max(0, e.cd); }
@@ -4222,6 +4632,77 @@ function rosterIntent(e) {
   }
   return null;
 }
+// ---------- attacks come in volleys ----------
+// Outside boss fights the normal enemies attack together: a calm, a warning, one hit after another, a calm again.
+// e.turn = seconds until this enemy attacks, null = not its turn. The old AI still does the attack itself:
+// its own timer e.cd is held back until the turn comes.
+const VOLLEY = { calm: 3.2, first: 2.2, warn: 1.2, step: 0.85, max: 3, dmg: 1 };
+const TURN_REACH = { slime: 5, splitter: 5, splitling: 5, thornback: 3.2, shield: 3.2, leech: 3.2, imp: 11, wisp: 10, hexer: 12, ink: 11 };
+let calmT = VOLLEY.first, turnNo = 0;
+function tickVolley(dt) {
+  if (room.kind === 'boss' || room.cleared) return;
+  const foes = enemies.filter(e => !e.dead && TURN_REACH[e.type]);
+  if (!foes.length) { calmT = VOLLEY.first; return; }
+  if (foes.some(e => e.turn != null)) { calmT = VOLLEY.calm; return; }
+  if ((calmT -= dt) > 0) return;
+  const far = e => Math.hypot(P.x - e.x, P.z - e.z);
+  const ready = foes.filter(e => !(e.frozen > 0) && far(e) < TURN_REACH[e.type] && (TURN_REACH[e.type] < 6 || seesYou(e)));
+  ready.sort((a, b) => (a.turnNo || 0) - (b.turnNo || 0) || far(a) - far(b)); // whoever has waited longest
+  ready.slice(0, VOLLEY.max).forEach((e, i) => { e.turn = e.turnLen = VOLLEY.warn + i * VOLLEY.step; e.turnNo = ++turnNo; warnRing(e); });
+  if (ready.length) sfx('cast');
+}
+// A red ring closes in on the enemy; when it arrives, the attack comes.
+function warnRing(e) {
+  const m = new THREE.Mesh(G.ring, add('#ff2a14', 0.8)), no = e.turnNo;
+  m.rotation.x = -Math.PI / 2; m.visible = false;
+  addFx(m, 9, o => {
+    if (e.dead || e.turn == null || e.turnNo !== no || e.turn <= 0 || e.turn > VOLLEY.warn) { o.visible = false; return; }
+    const r = e.r + 0.2 + e.turn / VOLLEY.warn * 1.6; o.visible = true;
+    o.position.set(e.x, 0.1, e.z); o.scale.set(r, r, r); o.material.opacity = 0.95 - e.turn / VOLLEY.warn * 0.5;
+  });
+}
+function takeTurns() {
+  for (const type in TURN_REACH) {
+    const base = upd[type], jumps = ['slime', 'splitter', 'splitling'].includes(type);
+    upd[type] = (e, dt, dx, dz, d) => {
+      if (room.kind === 'boss') return base(e, dt, dx, dz, d);
+      if (jumps) return pounce(e, dt, dx, dz, d);
+      if (e.turn == null) { e.cd = 1.3; return base(e, dt, dx, dz, d); }
+      e.turn -= dt;
+      e.cd = e.turn > 0 ? Math.min(e.turn, 1.3) + dt : 0;
+      base(e, dt, dx, dz, d);
+      if (e.turn <= 0 && (e.cd > 0.2 || e.turn < -1.6)) e.turn = null; // it attacked, or never got the chance
+    };
+  }
+}
+// Slimes no longer hurt by touch: they wait near you, squash down, then leap at the marked spot.
+function pounce(e, dt, dx, dz, d) {
+  e.t += dt; const b = e.model.body, LEAP = 0.42;
+  if (e.state === 'dash') {
+    e.st -= dt; const k = clamp(1 - e.st / LEAP, 0, 1);
+    b.position.y = Math.sin(k * Math.PI) * 1.1; b.scale.set(0.9, 1.15, 0.9);
+    if (!e.bit && d < e.r + 0.45 && k > 0.35) { e.bit = true; hurtPlayer(e.dmg); }
+    if (e.st <= 0) { e.state = 'move'; e.turn = e.aim = null; e.vx = e.vz = 0; ringFx(e.x, e.z, 0.9, '#ff2a14', 0.25); }
+    return;
+  }
+  if (e.turn != null) {
+    e.turn -= dt;
+    const near = d > 3.2 && e.turn > 0.4 ? 1.6 : 0, sq = clamp(1 - e.turn / 0.8, 0, 1);
+    e.vx += (dx / d * near * e.def.speed - e.vx) * 6 * dt; e.vz += (dz / d * near * e.def.speed - e.vz) * 6 * dt;
+    b.position.y = 0; b.scale.set(1 + sq * 0.35, 1 - sq * 0.45, 1 + sq * 0.35);
+    if (e.turn < 0.35 && !e.aim) {
+      const l = Math.min(d, 4); e.aim = [e.x + dx / d * l, e.z + dz / d * l];
+      discFx(...e.aim, e.r + 0.45, '#ff2a14', 0.35 + LEAP, 0.45);
+    }
+    if (e.turn <= 0) { e.state = 'dash'; e.st = LEAP; e.bit = false; e.vx = (e.aim[0] - e.x) / LEAP; e.vz = (e.aim[1] - e.z) / LEAP; }
+    return;
+  }
+  const hop = e.t % 1, want = d > 2.9 ? 1 : d < 2.1 ? -0.8 : 0, sp = hop < 0.55 ? e.def.speed * 1.8 * want : 0;
+  e.vx += (dx / d * sp - e.vx) * 6 * dt; e.vz += (dz / d * sp - e.vz) * 6 * dt;
+  b.position.y = hop < 0.55 ? Math.sin(hop / 0.55 * Math.PI) * 0.5 : 0;
+  const sq = hop < 0.55 ? 1 : 1 - Math.sin((hop - 0.55) / 0.45 * Math.PI) * 0.25;
+  b.scale.set(1 + (1 - sq) * 0.7, sq, 1 + (1 - sq) * 0.7);
+}
 // ---------- AI ----------
 function keepRange(e, dt, dx, dz, d, near, far, sp, side, k = 2.5) {
   const want = d > far ? 1 : d < near ? -1 : 0;
@@ -4366,6 +4847,7 @@ Object.assign(upd, {
     }
   },
 });
+takeTurns();
 function twinAi(e, dt, dx, dz, d, fire) {
   e.t += dt; e.cd -= dt;
   const m = e.model; m.body.position.y = 1.0 + Math.sin(e.t * 2.5 + (fire ? 0 : 1.5)) * 0.15;
@@ -4472,13 +4954,21 @@ function makeShade() {
   h.g.scale.setScalar(1.15);
   return { ...h, mats: [...mats] };
 }
+function makeDummy() { // test mode: a post with a crossbar and a red plate
+  const g = new THREE.Group(), wood = toon(0xb9725b), red = toon(0xa32921), add1 = (mat, x, y, z, sx, sy, sz) => { const m = M(G.box, mat, x, y, z, 0.03); m.scale.set(sx, sy, sz); g.add(m); return m; };
+  add1(wood, 0, 0.7, 0, 0.24, 1.4, 0.24); add1(wood, 0, 1.05, 0, 1.2, 0.2, 0.2);
+  add1(red, 0, 1.05, 0.16, 0.55, 0.55, 0.1).rotation.z = Math.PI / 4;
+  add1(wood, 0, 1.55, 0, 0.4, 0.4, 0.4).rotation.y = Math.PI / 4;
+  g.add(blob(1.6));
+  return { g, body: g, mats: [wood, red] };
+}
 function makeShadeTotem() {
   const m = makeSummon('totem'), mats = [];
   m.g.traverse(o => { if (o.isMesh && o.material.isMeshToonMaterial && !mats.includes(o.material)) { o.material = o.material.clone(); o.material.color.lerp(new THREE.Color(0x2e1d1b), 0.7); mats.push(o.material); } });
   m.flame.material = add(0xff3b26, 0.85);
   return { ...m, mats };
 }
-const BOSS_MODELS = { mirror: makeMirrorSorcerer, colossus: makeColossus, shade: makeShade, shadetotem: makeShadeTotem };
+const BOSS_MODELS = { mirror: makeMirrorSorcerer, colossus: makeColossus, shade: makeShade, shadetotem: makeShadeTotem, dummy: makeDummy };
 ENEMIES.mirror.barY = 3.0; ENEMIES.colossus.barY = 4.1;
 
 // Delayed boss effects. Ticked by the room loop, so they pause with the game
@@ -4878,7 +5368,7 @@ function frame(now) {
   const live = state === 'room' && !paused;
   updateChill(live && !!iceDraw, raw);
   if (live) update(dt);
-  else if (state === 'title' || state === 'map' || state === 'screen' || state === 'won') idle(dt);
+  else if (state === 'title' || state === 'map' || state === 'screen' || state === 'won' || state === 'test') idle(dt);
   updateParts(live || state !== 'room' ? dt : 0);
   if (live || state !== 'room') updateFx(dt);
   updateFloaters(live ? dt : 0);
@@ -4907,6 +5397,7 @@ function idle(dt) {
 }
 function update(dt) {
   const t = performance.now() / 1000;
+  room.time = (room.time || 0) + dt;
   // player movement
   const [mx, mz, ml] = moveVec();
   const sp = P.speed * (has('boots') ? 1.18 : 1) * (P.slowT > 0 ? 0.5 : 1) * (P.hasteT > 0 ? 1.4 : 1);
@@ -4966,6 +5457,7 @@ function update(dt) {
   // enemies (Chrono Stop slows their clock)
   const edt = P.chrono > 0 ? dt * 0.3 : dt;
   tickBossTimers(dt, edt);
+  tickVolley(edt);
   { const dark = enemies.some(e => !e.dead && e.type === 'witch' && e.ph === 2) ? 0.38 : 1, k = Math.min(1, dt * 3); sky.intensity += (SKY * dark - sky.intensity) * k; sun.intensity += (SUN * dark - sun.intensity) * k; }
   scene.background.setHex(P.chrono > 0 ? 0x3b2928 : 0x241b1b);
   for (const e of enemies) {
@@ -4973,12 +5465,12 @@ function update(dt) {
     const dt = edt;
     const dx = P.x - e.x, dz = P.z - e.z, d = Math.hypot(dx, dz) || 0.01;
     e.flash -= dt;
-    if (e.burn > 0) { e.burn -= dt; e.burnTick -= dt; if (e.burnTick <= 0) { e.burnTick = 1; hurtEnemy(e, 1, '#f26419'); } if (Math.random() < 0.3) emit(e.x, 1, e.z, { n: 1, color: '#f26419', speed: 0.5, up: 1.5, life: 0.4, size: 0.3, grav: -1 }); if (e.dead) continue; }
+    if (e.burn > 0) { e.burn -= dt; e.burnTick -= dt; if (e.burnTick <= 0) burnTick(e); const hot = Math.min(heatLv(), 4); if (Math.random() < 0.3 + hot * 0.12) emit(e.x, 1, e.z, { n: 1, color: hot > 1 && Math.random() < 0.4 ? '#ffb35c' : '#f26419', speed: 0.5 + hot * 0.2, up: 1.5 + hot * 0.4, life: 0.4 + hot * 0.05, size: 0.3 + hot * 0.08, grav: -1 }); if (e.dead) continue; }
     const rx0 = e.x, rz0 = e.z;
     if (e.frozen > 0) { e.frozen -= dt; e.vx *= 0.8; e.vz *= 0.8; }
     else { upd[e.type](e, dt, dx, dz, d); if (e.type !== 'knight' && e.type !== 'shield') e.model.g.rotation.y = Math.atan2(dx, dz); }
     let slow = e.slowT > 0 ? 0.5 : 1; e.slowT -= dt;
-    for (const zn of zones) if (zn.kind === 'blizzard' && Math.hypot(e.x - zn.x, e.z - zn.z) < zn.r) { slow = 0.4; e.slowT = Math.max(e.slowT, 0.2); if (zn.glacier && !e.def.boss) e.frozen = Math.max(e.frozen, 0.3); }
+    for (const zn of zones) if (zn.kind === 'blizzard' && Math.hypot(e.x - zn.x, e.z - zn.z) < zn.r) { slow = 0.4; if (!zn.hit?.has(e)) { (zn.hit ||= new Set()).add(e); crack(e); if (e.dead) break; } e.slowT = Math.max(e.slowT, 0.2); if (zn.glacier && !e.def.boss) e.frozen = Math.max(e.frozen, 0.3); }
     e.x += e.vx * dt * slow; e.z += e.vz * dt * slow;
     if (e.rootT > 0) { e.rootT -= dt; e.x = rx0; e.z = rz0; e.vx = e.vz = 0; if (Math.random() < 0.15) emit(e.x, 0.2, e.z, { n: 1, color: '#c4855f', speed: 0.5, up: 1, life: 0.4, size: 0.25 }); }
     if (e.state !== 'dash') { e.vx *= Math.exp(-dt * 1.5); e.vz *= Math.exp(-dt * 1.5); }
@@ -5034,7 +5526,7 @@ function update(dt) {
       if (hit && b.bounce > 0) {
         b.hitSet.add(hit);
         const nx = nearestSeen(b.x, b.z, 8, b.hitSet);
-        if (nx) { const dx = nx.x - b.x, dz = nx.z - b.z, d = Math.hypot(dx, dz) || 1; launchFire(dx / d, dz / d, { ...b.s, dmg: b.s.dmg * 0.7 }, nx, { x: b.x - dx / d * 0.8, z: b.z - dz / d * 0.8, frost: b.frost, bounce: b.bounce - 1, burn: b.burn, hitSet: b.hitSet, scale: 0.22 }); }
+        if (nx) { const dx = nx.x - b.x, dz = nx.z - b.z, d = Math.hypot(dx, dz) || 1; launchFire(dx / d, dz / d, { ...b.s, dmg: b.s.dmg * 0.7 }, nx, { x: b.x - dx / d * 0.8, z: b.z - dz / d * 0.8, frost: b.frost, bounce: b.bounce - 1, burn: b.burn, tok: b.tok, hitSet: b.hitSet, scale: 0.22 }); }
       }
     }
   }
@@ -5205,6 +5697,8 @@ Object.defineProperty(window.__spellbound, 'lastMod', { get: () => lastMod });
 Object.defineProperty(window.__spellbound, 'supers', { get: () => superCount });
 Object.defineProperty(window.__spellbound, 'zones', { get: () => zones });
 window.__spellbound.planFor = (n, lv = 1) => { const st = { ...stats(n, lv) }; return spellPlan(n, st, modFor(n, null), primeNow(n).pk); };
+Object.assign(window.__spellbound, { crack, breakIce, gainHeat, stats });
+window.__spellbound.keepCard = keepCard; window.__spellbound.rawHand = () => hand; window.__spellbound.padStrokes = () => pad.strokes.length; window.__spellbound.padDraw = () => pad.draw(); window.__spellbound.step = dt => update(dt);
 window.__spellbound.setHand = (n, i = 0) => { if (hand) { hand.slots[i] = newCard(n); run.spells[n] ||= 1; hand.ver++; } };
 Object.defineProperty(window.__spellbound, 'inks', { get: () => inks.length });
 Object.defineProperty(window.__spellbound, 'room', { get: () => room });

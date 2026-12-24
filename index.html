@@ -113,7 +113,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 /* Control zones */
 #joyzone,#padzone{position:absolute;bottom:0;z-index:4;touch-action:none}
 #joyzone{left:0;width:42%;top:30%}
-#padzone{right:var(--safe-right);bottom:var(--safe-bottom);width:calc(52% - var(--safe-right));top:60px}
+#padzone,#inkzone{right:var(--safe-right);bottom:var(--safe-bottom);width:calc(52% - var(--safe-right));top:60px}
+#inkzone{position:absolute;z-index:8;pointer-events:none} /* the ink lies over the hand cards */
 /* A calm fight screen: the hints and the full pad outline are for the tutorial. Later only a corner marks the pad; it lights up while you draw */
 #padzone::before,#padzone::after{content:'';position:absolute;pointer-events:none;transition:opacity .2s}
 #padzone::before{inset:0;border:solid rgba(255,179,170,.3);border-width:1.5px 0 0 1.5px;opacity:0}
@@ -150,18 +151,56 @@ button{font:inherit;color:inherit;cursor:pointer}
 .hc.low{filter:saturate(.3) brightness(.55)}
 .hc.cool{filter:grayscale(1) brightness(.5)}.hc.cool i{filter:brightness(2)}
 .hc.empty{border:2px dashed rgba(243,226,211,.3)}
-.hc.next{flex:0 1 46px;margin-left:4px}
+.nexts{position:relative;flex:0 0 36px;display:flex;flex-direction:column;gap:4px;margin-left:3px}
+.hc.next{flex:none;width:100%;max-width:none}
+/* Fading ink: the small crystals below a card are the casts it has left, cracked ones are used. They stay off the card, so nothing on it is covered */
+#hand{padding-bottom:6px}
+.burn{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.burn .whole{fill:#fff3ee;stroke:#1b0b0a;stroke-width:1.5}
+.burn .split{fill:#8d6a62;opacity:0}
+.burn .off .whole{opacity:0;animation:spent .5s ease-out}
+.burn .off .split{opacity:1}
+@keyframes spent{0%{opacity:1;fill:#fff}35%{opacity:1;fill:#ff7a1f}100%{opacity:0;fill:#ff2a14}}
+.hc.last .burn .pip:not(.off) .whole{fill:#ff2a14}
+.hc.fresh .burn .whole{animation:none}
+.hc:is(.next,.hexc,.empty,.cool) .burn{display:none}
+@media (prefers-reduced-motion:reduce){.burn .whole{animation:none!important}}
+/* A worn card is torn at its edges (WORN_CUT); on its last crystal a corner hangs loose and the card trembles in short bursts */
+.burn .rim,.burn .flap{display:none;fill:none;stroke:#fff3ee;stroke-width:2;stroke-linejoin:bevel}
+.hc[data-worn="1"] .burn .w1,.hc[data-worn="2"] .burn .w2,.hc[data-worn="3"] .burn .w3{display:inline}
+.burn .flap{fill:var(--flap);stroke:#1b0b0a;transform-origin:96px 33px;transform:translate(4px,-1px) rotate(17deg)}
+.hc[data-worn="1"] .slot{animation:rip1 .4s ease-out}.hc[data-worn="2"] .slot{animation:rip2 .4s ease-out}.hc.fresh .slot{animation:none}
+@keyframes rip1{20%{transform:rotate(-4deg) scale(1.05)}50%{transform:rotate(3deg)}}
+@keyframes rip2{20%{transform:rotate(-4deg) scale(1.05)}50%{transform:rotate(3deg)}}
+.hc.last .slot,.hc.last .burn{animation:tremble 1.1s linear infinite}
+.hc.last .burn .flap{animation:flap 1.1s ease-in-out infinite}
+@keyframes tremble{0%,45%,100%{transform:none}5%,21%,37%{transform:translateX(-1.5px) rotate(-1.4deg)}13%,29%{transform:translateX(1.5px) rotate(1.4deg)}}
+@keyframes flap{0%,45%,100%{transform:translate(4px,-1px) rotate(17deg)}20%{transform:translate(5px,-2px) rotate(34deg)}}
+.hc:is(.kept,.ghost) :is(.slot,.burn,.flap){animation:none!important}
+@media (prefers-reduced-motion:reduce){.hc :is(.slot,.burn,.flap){animation:none!important}}
+/* The kept card stands higher, in a white frame, held by a nail */
+.hc.kept{top:-9px;filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 5px rgba(255,255,255,.8))}
+.hc.kept::after{content:'';position:absolute;left:50%;top:-9px;width:16px;height:22px;transform:translateX(-50%);background:#fff3ee;clip-path:polygon(0 0,100% 0,78% 30%,60% 30%,50% 100%,40% 30%,22% 30%);z-index:2}
+.hc.kept.low{filter:saturate(.3) brightness(.55) drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)}
 /* A card drawn on top of the four: framed in white, with the casts it stays for */
 .hc.extra .slot{filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 5px rgba(255,255,255,.7))}.hc.extra .nx{color:#fff}
 .hc.ghost{position:fixed;z-index:8;pointer-events:none;flex:none;max-width:none;transition:none}
+/* A torn card: its cracks run across it, then its pieces fly apart */
+.rip{position:absolute;inset:0;width:100%;height:100%;overflow:visible;fill:none}
+.rip path{stroke:#1b0b0a;stroke-width:7;stroke-linejoin:bevel;stroke-dasharray:1;animation:rip .2s linear backwards;vector-effect:none}
+.rip path+path{stroke:#fff3ee;stroke-width:2.5}
+@keyframes rip{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 .hc,.hc.ghost{transform-origin:0 0}.hc.ghost{transform-origin:50% 50%}
 .hc.next .name{display:none}.hc.next .spellc .art{height:70%}
-.hc.next .nx,.hc.extra .nx{left:-8px;right:-8px;white-space:nowrap;bottom:100%;margin-bottom:5px;text-align:center;font-size:12px;line-height:1;text-shadow:0 1px 2px #000}
+.nexts .nx{position:absolute}
+.nexts .nx,.hc.extra .nx{left:-8px;right:-8px;white-space:nowrap;bottom:100%;margin-bottom:5px;text-align:center;font-size:12px;line-height:1;text-shadow:0 1px 2px #000}
 #peek{position:absolute;left:6px;right:6px;bottom:var(--handh,138px);z-index:6;display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none}
 #peek .card{max-width:260px;width:100%;border:2px solid var(--gold);box-shadow:0 8px 30px rgba(0,0,0,.6)}
 #peek canvas{width:56px;height:56px;float:right;margin:0 0 0 8px;border-radius:0}
 #peek .card{padding:10px;gap:3px}#peek .card .t{font-size:17px}#peek .card .d{font-size:18px;line-height:1.3}
-#peek small{font-size:13px;font-weight:700;opacity:.8;text-shadow:0 1px 2px #000}
+/* "Keep" lies on the hand's side of the open card, so the holding finger slides straight onto it */
+#peek .keepb{order:2;width:100%;border:0;padding:9px;font:inherit;font-size:21px;line-height:1;color:#fff3ee;background:#d60d00;clip-path:var(--blade);pointer-events:auto;touch-action:none;cursor:pointer}
+#peek .keepb.on{background:#70312d}#peek .keepb.hot{background:#fff3ee;color:#a32921}
 .card .ic{display:block;font-size:14px;font-weight:700;opacity:.9;margin:2px 0}
 #padmsg{position:absolute;left:0;right:0;top:42%;text-align:center;font-weight:800;font-size:22px;pointer-events:none;text-shadow:0 2px 6px #000;opacity:0;transition:opacity .2s}
 #padmsg small{display:block;font-size:15px;font-weight:700;opacity:.85}
@@ -187,6 +226,26 @@ button{font:inherit;color:inherit;cursor:pointer}
 .badge.hero{z-index:501}.badge.hero span{width:38px;height:38px}.badge.hero b{font-size:24px}
 .badge.hero .edge{stroke:#ffd9d3}
 .badge.hero .blk path{fill:#3d97f0;stroke:#332929;stroke-width:2.5;stroke-linejoin:miter}
+.badge :is(.heat,.brn) rect{fill:#f26419}.badge :is(.heat,.brn) .edge{stroke:#ffd9b0}
+.badge.hero .heat{width:calc(38px*var(--k,1));height:calc(38px*var(--k,1));align-self:flex-end}
+.badge .brn{width:calc(31px*var(--k,1));height:calc(31px*var(--k,1));align-self:flex-end}
+.badge .notch{stroke:#332929;stroke-width:2}.badge .brn .notch{display:none}
+.badge .crk{width:36px;height:36px;margin:-5px 2px 0}
+.badge .crk path{fill:#00d6c7;stroke:#0d3532;stroke-width:2;stroke-linejoin:miter}
+.badge .crk .lit{fill:#d9fffa;stroke:none}
+.badge .crk .split{fill:none;stroke:#0d3532;stroke-width:3;opacity:0}
+.badge .crk b,.badge .heat b{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:-5px}
+.badge .crk b{font-size:18px;color:#a5f7ee}.badge.hero .heat b{font-size:21px;color:#ffd36b}
+.badge .crk:is([data-n="1"],[data-n="2"]) .left path,.badge .crk[data-n="2"] .right path{fill:#14605b}
+.badge .crk g{transform-box:view-box;transition:transform .16s ease-out}
+.badge .crk:is([data-n="1"],[data-n="2"]) .left{transform:translate(-10px,9px) rotate(-34deg)}
+.badge .crk[data-n="2"] .right{transform:translate(19px,-15px) rotate(34deg)}
+.badge .crk:is([data-n="1"],[data-n="2"]) .s1,.badge .crk[data-n="2"] .s2{opacity:1}
+.badge.side{align-items:flex-end}.badge.side .crk{width:42px;height:42px}.badge.side .brn{width:calc(36px*var(--k,1));height:calc(36px*var(--k,1))}
+.chipbit{position:absolute;pointer-events:none;z-index:1200}.chipbit svg{width:100%;height:100%;overflow:visible}
+.chipbit.ice path{fill:#a5f7ee;stroke:#0d3532;stroke-width:2}
+.chipbit.fire path{fill:#ff8a3c;stroke:#ffd9b0;stroke-width:2}
+.strip .hot{color:#ffd36b}
 .badge.hero.low .hp{animation:beat .75s ease-in-out infinite}
 @keyframes beat{0%,60%,100%{scale:1}25%{scale:1.32}}
 #hurt.low{animation:lowhp 1.5s ease-in-out infinite alternate}
@@ -301,6 +360,18 @@ button.spellc:focus-visible{outline:3px solid var(--cyan);outline-offset:5px}
 /* Same corner on every screen */
 #deckbtn{position:absolute;z-index:11;right:calc(12px + var(--safe-right));bottom:calc(12px + var(--safe-bottom));min-height:46px;padding:8px 16px;--face:var(--paper);--rim:#a32921;color:var(--dark)}
 #deckbtn svg{width:22px;height:22px;stroke:#a32921;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* Test mode (testMenu() in game.js) */
+.testm h3{margin:10px 0 6px;font-size:18px;line-height:1.1}.testm h3:first-child{margin-top:2px}
+.tchips{display:flex;flex-wrap:wrap;gap:8px}
+.tchip{min-height:46px;padding:6px 14px;border:0;background:#5b2a26;color:#fff3ee;clip-path:var(--blade);display:grid;align-content:center;text-align:left;font-size:17px;line-height:1.1}
+.tchip b{font-weight:400}.tchip small{font-size:13.5px;opacity:.8}
+.tchip.on{background:#d60d00}.tchip.edit{background:var(--paper);color:var(--dark)}
+.tchip:focus-visible,.tcard button:focus-visible{outline:3px solid var(--cyan);outline-offset:-3px}
+.tcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px 12px;margin-top:10px}
+.tcard{display:grid;grid-template-columns:minmax(0,1fr) 46px 28px 46px;align-items:center;background:#3d2625;border-left:8px solid var(--c)}
+.tcard.in{background:#70312d}.tcard>b{text-align:center;font-weight:400;font-size:20px}
+.tcard button{min-height:46px;border:0;background:none;color:#fff3ee;font-size:18px;text-align:left;padding:0 10px}
+.tcard .tstep{font-size:28px;text-align:center;padding:0}.tcard .tstep:disabled{opacity:.25}
 /* Heading and buttons stay, .body scrolls (frameMenu() in game.js) */
 .framed,#deck .wrap{height:100%;display:flex;flex-direction:column}
 .head,.foot,.deckhead{flex:none}.foot{padding-top:10px}.foot>.row{max-width:100%}
@@ -428,17 +499,18 @@ button.relic{border:0;padding:3px}
 #tip:not(.hidden)~#rot{display:none}
 /* Upright: the hand and its MP stand above the stick and the pad, so no thumb covers a cost; potions lie under the stick */
 @media (orientation:portrait){#app{--split:60%}
-  #joyzone,#padzone{top:var(--split)}#joyzone{width:44%}#padzone{width:calc(56% - var(--safe-right))}
+  #joyzone,#padzone,#inkzone{top:var(--split)}#joyzone{width:44%}#padzone,#inkzone{width:calc(56% - var(--safe-right))}
   #joy{left:calc(22vw);bottom:calc(min(94px,40vh - 148px) + var(--safe-bottom))}#joyzone .zhint{bottom:auto;top:10px}
   .potb{width:min(42px,12vw);height:min(42px,12vw)}#potions{gap:min(8px,1.6vw);top:auto;left:22%;transform:translateX(-50%);bottom:calc(16px + var(--safe-bottom));flex-direction:row}
-  #app{--under:calc(96px + min(25vw,118px) + var(--safe-top))} /* where the hand ends */
+  #app{--under:calc(102px + min(25vw,118px) + var(--safe-top))} /* where the hand ends */
   #handbox{left:10px;right:8px;bottom:auto;top:calc(56px + var(--safe-top));flex-direction:column-reverse;gap:6px}#mpgems{align-self:start}
   #hand{gap:7px;pointer-events:auto;touch-action:none}.hc{flex:1 1 0;max-width:84px}
-  #peek{position:fixed;left:auto;right:10px;width:min(300px,86vw);top:calc(var(--under) + 4px);bottom:auto}#peek .card{max-width:none}
+  .nexts .nx{bottom:auto;top:100%;margin:6px 0 0}.hc.kept{top:-4px} /* the pause button and the boss bar are right above */
+  #peek .keepb{order:0}#peek{position:fixed;left:10px;right:10px;width:auto;top:calc(var(--under) + 4px);bottom:auto}#peek .card{max-width:none}
   #bossbar{transform:none;top:calc(3px + var(--safe-top));left:34px;right:134px;width:auto}#app:has(#bossbar:not(.hidden)) #meta{visibility:hidden} /* takes the gold line's place */
   #bossrhythm{position:fixed;left:0;right:0;top:calc(var(--under) - 6px)}#bossname{white-space:nowrap}
   #tip,#bossbar:not(.hidden)~#tip{top:calc(var(--under) + 2px)}}
-@media (orientation:landscape) and (min-height:600px){.hc{flex-basis:96px}.hc.next{flex-basis:60px}#peek{--handh:180px}}
+@media (orientation:landscape) and (min-height:600px){.hc{flex-basis:96px}.nexts{flex-basis:46px}#peek{--handh:180px}}
 /* ---- Low sideways screens: a phone on its side, above all inside the Claude app, whose bar and margins leave about 750 x 312.
    One-line headings, cards sized to the height so a whole row fits, buttons always in view. ---- */
 @media (max-height:430px) and (orientation:landscape){
@@ -490,11 +562,13 @@ button.relic{border:0;padding:3px}
   .puzzle{width:min(calc(100vh - 78px),300px);height:min(calc(100vh - 78px),300px)}.puzzle+p{max-width:170px}.page div:has(>.puzzle){display:flex;gap:16px;align-items:center}
   h1.logo{font-size:min(27vh,104px)}
   /* fight: the drawing pad starts right under the buttons; the boss bar uses the gap between the bars and the buttons */
-  #padzone{top:calc(58px + var(--safe-top))}
-  .hc{flex-basis:63px}.hc.next{flex-basis:42px}#joy{width:108px;height:108px;margin:-54px 0 0 -54px;background-size:100%}#knob{width:46px;height:46px;margin:-23px}#meta{font-size:14px;opacity:.85}
+  #padzone,#inkzone{top:calc(58px + var(--safe-top))}
+  .hc{flex-basis:63px}.nexts{flex-basis:32px}#joy{width:108px;height:108px;margin:-54px 0 0 -54px;background-size:100%}#knob{width:46px;height:46px;margin:-23px}#meta{font-size:14px;opacity:.85}
   #handbox{gap:5px}#mpgems{height:20px}#mpgems b{font-size:20px}
   #bossbar{transform:none;top:calc(6px + var(--safe-top));width:auto;left:calc(var(--safe-left) + 338px);right:calc(var(--safe-right) + 122px)}
-  #peek{bottom:auto;top:-52px}
+  /* the open card ends right above the hand cards, over the MP row, so "Keep" is always at the same height */
+  #peek{bottom:calc(var(--peekb,106px) - var(--safe-bottom));left:auto;right:6px;gap:3px;width:min(480px,62vw)}#app:has(#peek:not(.hidden)) #mpgems{visibility:hidden}
+  #peek .keepb{padding:6px;font-size:19px}#peek .card{max-width:none;display:block;padding:7px 10px}#peek .card .k{float:right}#peek .card .d{font-size:16.500px;line-height:1.2}#peek .kws div{font-size:12.500px;padding:2px 6px;line-height:1.15}#peek .kws{grid-template-columns:1fr 1fr}
   #bossbar:not(.hidden)~#tip{top:calc(64px + var(--safe-top))}
 }
 @media (prefers-reduced-motion:reduce){.bar i,#banner,#padmsg,.hc{transition:none}}
@@ -520,8 +594,8 @@ button.relic{border:0;padding:3px}
   </div>
   <div id="bossbar" class="hidden"><span id="bossname"></span><div class="bar"><i></i><u></u><u></u></div></div>
   <div id="joyzone" class="hidden"><div id="joy"><div id="knob"></div></div><div class="zhint">Move</div></div>
-  <div id="padzone" class="hidden"><canvas id="pad"></canvas><div id="padmsg"></div><div id="peek" class="hidden"></div><div class="zhint">Swipe to slash, draw glyphs to cast</div></div>
-  <div id="handbox" class="hidden"><div id="mpgems" aria-label="MP"><b></b><div></div></div><div id="hand"></div></div><div id="potions" class="hidden"></div>
+  <div id="padzone" class="hidden"><div id="padmsg"></div><div id="peek" class="hidden"></div><div class="zhint">Swipe to slash, draw glyphs to cast</div></div>
+  <div id="handbox" class="hidden"><div id="mpgems" aria-label="MP"><b></b><div></div></div><div id="hand"></div></div><div id="inkzone" class="hidden"><canvas id="pad"></canvas></div><div id="potions" class="hidden"></div>
   <div id="nums"></div>
   <div id="banner"></div>
   <button class="btn hidden" id="deckbtn"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="11" height="15" rx="2"/><path d="M6 6.5L4.6 7a1.6 1.6 0 0 0-1 2l3.6 10.6a1.6 1.6 0 0 0 2 1L13 19.4"/></svg>Deck <b></b></button>
