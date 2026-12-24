@@ -426,11 +426,13 @@ button.relic{border:0;padding:3px}
   #joyzone,#padzone{top:var(--split)}#joyzone{width:44%}#padzone{width:calc(56% - var(--safe-right))}
   #joy{left:calc(22vw);bottom:calc(min(94px,40vh - 148px) + var(--safe-bottom))}#joyzone .zhint{bottom:auto;top:10px}
   .potb{width:min(42px,12vw);height:min(42px,12vw)}#potions{gap:min(8px,1.6vw);top:auto;left:22%;transform:translateX(-50%);bottom:calc(16px + var(--safe-bottom));flex-direction:row}
-  #handbox{left:10px;right:8px;bottom:calc(100% - var(--split) + 8px)}#mpgems{align-self:start}
+  #app{--under:calc(96px + min(25vw,118px) + var(--safe-top))} /* where the hand ends */
+  #handbox{left:10px;right:8px;bottom:auto;top:calc(56px + var(--safe-top));flex-direction:column-reverse;gap:6px}#mpgems{align-self:start}
   #hand{gap:7px;pointer-events:auto;touch-action:none}.hc{flex:1 1 0;max-width:84px}
-  #peek{left:auto;right:10px;width:min(300px,86vw);bottom:calc(100% + min(27vw,118px) + 40px)}#peek .card{max-width:none}
-  #bossbar{top:calc(66px + var(--safe-top))}
-  #tip{top:calc(70px + var(--safe-top))}#bossbar:not(.hidden)~#tip{top:calc(128px + var(--safe-top))}}
+  #peek{position:fixed;left:auto;right:10px;width:min(300px,86vw);top:calc(var(--under) + 4px);bottom:auto}#peek .card{max-width:none}
+  #bossbar{transform:none;top:calc(3px + var(--safe-top));left:34px;right:134px;width:auto}#app:has(#bossbar:not(.hidden)) #meta{visibility:hidden} /* takes the gold line's place */
+  #bossrhythm{position:fixed;left:0;right:0;top:calc(var(--under) - 6px)}#bossname{white-space:nowrap}
+  #tip,#bossbar:not(.hidden)~#tip{top:auto;bottom:calc(100% - var(--split) + 6px)}}
 @media (orientation:landscape) and (min-height:600px){.hc{flex-basis:96px}.hc.next{flex-basis:60px}#peek{--handh:180px}}
 /* ---- Low sideways screens: a phone on its side, above all inside the Claude app, whose bar and margins leave about 750 x 312.
    One-line headings, cards sized to the height so a whole row fits, buttons always in view. ---- */

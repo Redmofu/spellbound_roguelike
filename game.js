@@ -5060,7 +5060,7 @@ function update(dt) {
   hud();
 }
 
-// Slide the picture so the hero stands above the hand and its MP row. Sideways the hero is beside the cards and may stand
+// Slide the picture so the hero stands in the open: upright between the hand at the top and the controls. Sideways the hero is beside the cards and may stand
 // lower, so that more of the room ahead is in view, and a boss is never pushed off the top.
 // When an enemy near the hero gets behind the cards or under the edge, slide a bit further, but never while drawing.
 // On a low sideways screen the hero also moves a little to the left, away from the cards.
@@ -5069,12 +5069,15 @@ let viewKey = '', viewY = 0, handBox = null;
 // the hero and behind as a computer does (measured at 1200x800: 9 units ahead and 3 behind, a bit more against a boss).
 // k = camera distance, line = where the hero's feet stand on the screen, fit = false on a computer.
 const sight = { k: 1, line: 0, fit: false, key: '' }, sightCam = new THREE.PerspectiveCamera();
+const splitY = h => h * (parseFloat(getComputedStyle($('app')).getPropertyValue('--split')) || 60) / 100;
+// Upright the hand and MP stand at the top: the fight has the strip from there down to the controls.
+const strip = h => [handBox.bottom + 4, splitY(h)];
 function fitSight(w, h) {
   const up = h > w, boss = room?.kind === 'boss', key = `${w},${h},${boss},${handBox.top}`;
   if (key === sight.key) return;
   sight.key = key; sight.k = 1; sight.fit = up || lowScreen();
   if (sight.fit) {
-    const ahead = boss ? 10 : 9, behind = (boss ? 3.5 : 3) + (up ? 0 : 0.5), top = 52, bottom = up ? handBox.top - 6 : h - 14;
+    const ahead = boss ? (up ? 15 : 10) : 9, behind = up ? (boss ? 1.5 : 3) : boss ? 4 : 3.5, [top, bottom] = up ? strip(h) : [52, h - 14];
     const y = z => (-vtmp.set(0, 0, z).project(sightCam).y * 0.5 + 0.5) * h;
     const look = k => {
       const tx = up ? 0 : 2.2, tz = up ? 2 : -3.2;
@@ -5083,7 +5086,7 @@ function fitSight(w, h) {
       // Upright the width is short as well: the whole room (14 wide) should fit beside the hero.
       return y(behind) - y(-ahead) <= bottom - top && (!up || vtmp.set(7.2, 0, 0).project(sightCam).x <= 1);
     };
-    let lo = 1, hi = 2.2;
+    let lo = 1, hi = up ? 1.8 : 2.2;
     if (!look(lo)) { for (let i = 0; i < 14; i++) { const mid = (lo + hi) / 2; if (look(mid)) hi = mid; else lo = mid; } } else hi = lo;
     sight.k = hi; look(hi); sight.line = bottom - (y(behind) - y(0.55));
   }
@@ -5100,15 +5103,20 @@ function placeView(dt) {
     camera.updateMatrixWorld();
     const y = (x, z) => (-vtmp.set(x, 0, z).project(camera).y * 0.5 + 0.5) * h + viewY; // as if nothing had been slid
     const hero = y(P.x, P.z + 0.55) - (sight.fit ? sight.line : Math.max(handBox.top - 34, h * 0.6));
-    let foe = 0, top = Infinity;
+    let foe = -Infinity, top = Infinity, far = Infinity;
     for (const e of enemies) {
       if (e.dead) continue;
       if (e.def.boss && w > h) top = y(e.x, e.z) - h * 0.27;
+      if (h > w && (e.def.boss || P.z - e.z < 16)) far = Math.min(far, y(e.x, e.z) - (e.def.boss ? 50 : 34) - strip(h)[0]);
       if (Math.hypot(e.x - P.x, e.z - P.z) > 11) continue;
       const foot = y(e.x, e.z + e.r), sx = (vtmp.x * 0.5 + 0.5) * w;
-      foe = Math.max(foe, foot - (sx > handBox.left - 30 ? handBox.top - 24 : h - 40));
+      foe = Math.max(foe, foot - (h > w ? splitY(h) + 40 : sx > handBox.left - 30 ? handBox.top - 24 : h - 40));
     }
-    const goal = Math.max(0, Math.min(top, Math.max(hero, Math.min(foe, Math.max(0, hero) + h * 0.2))));
+    let least = 0;
+    if (h > w) { const [a, b] = strip(h); least = y(P.x, -RH / 2 - 0.5) - a - (b - a) * 0.22; } // at the far wall the picture slides down, out from under the cards
+    let goal = Math.max(least, Math.min(top, Math.max(hero, Math.min(foe, Math.max(least, hero) + h * 0.2))));
+    // An enemy far ahead would be behind the cards: the hero may stand as low as the controls to show it, unless one is below.
+    if (far < goal) goal = Math.max(far, Math.min(goal, foe), goal - Math.max(0, splitY(h) - 16 - sight.line));
     viewY = fresh ? goal : viewY + (goal - viewY) * Math.min(1, dt * 3);
   }
   $('padzone').classList.toggle('on', pad.drawing());
