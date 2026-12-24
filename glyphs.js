@@ -386,7 +386,7 @@ function parseMarks(strokes) {
   const inside = (c, B, k = 0.12) => c.cx > B.x0 - B.w * k && c.cx < B.x1 + B.w * k && c.cy > B.y0 - B.h * k && c.cy < B.y1 + B.h * k;
   const markOf = (c, B) => {
     const r = c.diag / B.diag;
-    if (c.diag < B.diag * 0.13) return { t: 'dot' };
+    if (c.diag < B.diag * 0.13) return { t: 'dot', low: c.cy > B.cy + B.h * 0.2 };
     if (c.kind === 'cross') return { t: inside(c, B, -0.1) && r > 0.45 ? 'xin' : 'cross' };
     if (c.straight) {
       const dx = Math.abs(c.b.x - c.a.x), dy = Math.abs(c.b.y - c.a.y);
@@ -421,14 +421,18 @@ function parseMarks(strokes) {
   if (second && second.diag / B.diag >= 0.5 && !inside(second, B, -0.08)) build(second);
   return hyps;
 }
-function recipeCost(R, H) {
+// On a phone the small loop at the lower right is easily drawn as a tap. The dot of a card sits at the upper
+// right, so a low tap counts as the loop. rival: a card with this base and a loop is in hand too, so a low tap means that one.
+function recipeCost(R, H, rival = false) {
   let cost = shapeDists(H.base)[R.base];
   const left = [...H.marks];
   let miss = 0;
   for (const m of R.marks) {
     const [k, arg] = m.split(':');
-    const i = left.findIndex(x => x.t === k);
+    let i = left.findIndex(x => x.t === k);
+    if (i < 0 && k === 'curl') i = left.findIndex(x => x.t === 'dot' && x.low);
     if (i < 0) { miss++; continue; }
+    if (rival && k === 'dot' && left[i].low) cost += 0.3;
     const got = left.splice(i, 1)[0];
     if (arg) cost += 0.45 * Math.max(0, shapeDists(got.s)[arg] - 0.6);
     if (k === 'ring') cost += 0.6 * Math.max(0, shapeDists(got.s).circle - 0.8);
@@ -441,8 +445,8 @@ function recognizeRecipes(strokes, names) {
   // A card needs ALL its strokes: a reading with a missing mark doesn't count. It is kept aside
   // (partial) so the pad can say "1 more stroke" instead of casting the base shape's card.
   for (const n of names) {
-    const R = RECIPES[n]; let best = Infinity;
-    for (const H of hyps) { const c = recipeCost(R, H); if (!c.miss) best = Math.min(best, c.cost); else if (!(out.__partial?.cost <= c.cost)) out.__partial = { name: n, cost: c.cost, miss: c.miss }; }
+    const R = RECIPES[n], rival = names.some(o => RECIPES[o].base === R.base && RECIPES[o].marks.includes('curl')); let best = Infinity;
+    for (const H of hyps) { const c = recipeCost(R, H, rival); if (!c.miss) best = Math.min(best, c.cost); else if (!(out.__partial?.cost <= c.cost)) out.__partial = { name: n, cost: c.cost, miss: c.miss }; }
     out[n] = best;
   }
   return out;
