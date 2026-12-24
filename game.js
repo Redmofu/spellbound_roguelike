@@ -2687,7 +2687,7 @@ let frameTitle = '';
 // Long lists move like a game board: they follow the finger (or mouse) and stop when it lifts, with no momentum, bounce or
 // scroll bar. Arrows show that there is more and turn a page.
 {
-  const boxes = '.body, #screen, #zoom, #practice .pcard', room = el => el.scrollHeight - el.clientHeight;
+  const boxes = '.body, #mapwrap, #screen, #zoom, #practice .pcard', room = el => el.scrollHeight - el.clientHeight;
   const mover = t => { for (let el = t.closest?.(boxes); el; el = el.parentElement?.closest(boxes)) if (room(el) > 3) return el; return null; };
   let drag = null, moved = false;
   addEventListener('pointerdown', e => {
@@ -2707,7 +2707,7 @@ let frameTitle = '';
   addEventListener('wheel', e => { const el = mover(e.target); if (el) el.scrollTop += e.deltaY * (e.deltaMode ? 30 : 1); }, { passive: true });
   const up = $('pgup'), down = $('pgdn');
   const page = dir => {
-    const el = $('deck').classList.contains('hidden') ? scr.querySelector('.body') : $('deck').querySelector('.body'); if (!el) return;
+    const el = $('deck').classList.contains('hidden') ? scr.querySelector('.body, #mapwrap') : $('deck').querySelector('.body'); if (!el) return;
     const base = el.getBoundingClientRect().top - el.scrollTop, h = el.clientHeight, at = el.scrollTop;
     const rows = [...el.querySelectorAll('.spellc, .page, .card')].map(c => { const q = c.getBoundingClientRect(); return [q.top - base, q.bottom - base]; });
     // down: the first row that is cut off comes to the top; up: the same, one page back
@@ -2719,11 +2719,11 @@ let frameTitle = '';
   };
   up.addEventListener('click', () => page(-1)); down.addEventListener('click', () => page(1));
   setInterval(() => {
-    const el = $('deck').classList.contains('hidden') ? (scr.classList.contains('hidden') ? null : scr.querySelector('.body')) : $('deck').querySelector('.body');
+    const el = $('deck').classList.contains('hidden') ? (scr.classList.contains('hidden') ? null : scr.querySelector('.body, #mapwrap')) : $('deck').querySelector('.body');
     const more = el ? room(el) : 0;
     up.classList.toggle('hidden', !(more > 3 && el.scrollTop > 3)); down.classList.toggle('hidden', !(more > 3 && el.scrollTop < more - 3));
     // on a low screen the arrows stand between the buttons, clear of the cards
-    if (more > 3) { const q = el.getBoundingClientRect(), low = lowScreen(), x = `${q.left + q.width * (low ? 0.66 : 0.5)}px`; up.style.left = down.style.left = x; up.style.top = `${low ? q.bottom + 8 : q.top}px`; down.style.top = `${low ? q.bottom + 46 : q.bottom}px`; up.style.marginLeft = low ? '-34px' : ''; down.style.marginLeft = low ? '34px' : ''; }
+    if (more > 3) { const q = el.getBoundingClientRect(), map = el.id === 'mapwrap', low = lowScreen() && !map, x = `${q.left + (map ? 34 : q.width * (low ? 0.66 : 0.5))}px`; /* on the map: beside the rooms */ up.style.left = down.style.left = x; up.style.top = `${low ? q.bottom + 8 : q.top}px`; down.style.top = `${low ? q.bottom + 46 : q.bottom}px`; up.style.marginLeft = low ? '-34px' : ''; down.style.marginLeft = low ? '34px' : ''; }
   }, 120);
 }
 function frameMenu(wrap) {
@@ -2809,15 +2809,11 @@ const nodeIcon = t => t === 'boss' ? '<path d="M-12 7L-14-9-6-2 0-12 6-2 14-9 12
 const starPts = (n, r, q) => Array.from({ length: n * 2 }, (_, i) => { const a = i * Math.PI / n - Math.PI / 2, d = i % 2 ? r * q : r; return `${(Math.cos(a) * d).toFixed(1)} ${(Math.sin(a) * d).toFixed(1)}`; }).join('L');
 const nodeShape = (t, r) => `M${t === 'boss' ? starPts(8, r * 1.3, 0.74) : t === 'elite' ? starPts(6, r * 1.32, 0.72) : t === 'fight' ? starPts(2, r * 1.3, 0.92) : starPts(3, r * 1.18, 0.98)}Z`;
 const nodePulse = (t, r) => `<path d="${nodeShape(t, r + 5)}" fill="none" stroke="#fff" stroke-width="2.5" opacity=".9"><animateTransform attributeName="transform" type="scale" values="1;1.2;1" dur="1.4s" repeatCount="indefinite"/></path>`;
-// The whole act always fits the space it gets: the path runs up on an upright screen and to the right on a wide one.
-function drawMap(w, h) {
+// The path runs from the bottom to the boss at the top. It keeps a comfortable size, so #mapwrap scrolls; the rest stays.
+function drawMap() {
   const nodes = run.map.nodes, can = reachable();
-  const flat = w > h, scale = flat ? clamp(h / 300, 0.95, 1.4) : clamp(Math.min(w / 380, h / 540), 0.8, 1.25), W = w / scale, H = h / scale;
-  const first = 34, last = flat ? 40 : 66, step = ((flat ? W : H) - first - last) / ROWS, cross = flat ? H : Math.min(W, 460), squeeze = Math.min(1, step / 78);
-  const pos = n => {
-    const along = first + n.row * step + (n.type === 'boss' ? 0 : -n.jy * squeeze), across = (flat ? H : W) / 2 + ((n.col + 0.5) / COLS - 0.5) * (cross - 24) + n.jx * (flat ? 0.6 : 1);
-    return flat ? [along, across] : [across, H - along];
-  };
+  const W = 400, rowH = 78, H = (ROWS + 1) * rowH + 64;
+  const pos = n => [40 + (n.col + 0.5) * ((W - 80) / COLS) + n.jx, H - 40 - n.row * rowH + n.jy + (n.type === 'boss' ? 10 : 0)];
   let lines = '';
   for (const n of nodes) for (const id of n.next) {
     const m = nodeById(id), [x1, y1] = pos(n), [x2, y2] = pos(m);
@@ -2826,7 +2822,7 @@ function drawMap(w, h) {
   }
   const circles = nodes.map(n => {
     const [x, y] = pos(n), ok = can.includes(n.id), vis = run.map.visited.includes(n.id), r = n.type === 'boss' ? 26 : 17;
-    if (n.type === 'boss') return bossNode(n, x, y, ok, vis, r, flat);
+    if (n.type === 'boss') return bossNode(n, x, y, ok, vis, r);
     return `<g class="node ${ok ? 'can' : ''}" data-id="${n.id}" transform="translate(${x} ${y})" ${ok ? 'tabindex="0" role="button"' : ''} aria-label="${NODE_NAME[n.type]}">
       ${ok ? nodePulse(n.type, r) : ''}
       <path d="${nodeShape(n.type, r)}" fill="${vis ? '#f2a59c' : NODE_COL[n.type]}" stroke="#332929" stroke-width="3" opacity="${ok || vis ? 1 : 0.55}"/>
@@ -2846,7 +2842,10 @@ function openMap() {
     <p>${run.node ? 'Pick your next room.' : 'Pick your first room.'}</p></div>
     <div id="mapwrap"></div>
     <div class="legend">${Object.keys(NODE_COL).map(t => `<span><svg viewBox="-24 -24 48 48" aria-hidden="true"><path d="${nodeShape(t, 17)}" fill="${NODE_COL[t]}"/>${nodeIcon(t)}</svg>${NODE_NAME[t]}</span>`).join('')}</div></div>`);
-  const box = $('mapwrap'); box.innerHTML = drawMap(box.clientWidth, box.clientHeight);
+  const box = $('mapwrap'); box.innerHTML = drawMap();
+  // Start at the rooms you can pick now, a little below the middle, so the way ahead shows.
+  const next = scr.querySelector('.node.can');
+  if (next) { const q = next.getBoundingClientRect(), b = box.getBoundingClientRect(); box.scrollTop += q.top + q.height / 2 - b.top - b.height * 0.62; }
   const go = el => enterNode(el.dataset.id);
   scr.querySelectorAll('.node.can').forEach(el => { el.addEventListener('click', () => { initAudio(); go(el); }); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') go(el); }); });
   on('#book', spellbook);
@@ -4475,13 +4474,13 @@ function bossLine() {
   const b = BOSSES[bossId()];
   return `<button class="bossline" aria-expanded="false" style="--bc:${b.color}"><svg viewBox="-19 -19 38 38"><path d="${nodeShape('boss', 14)}" fill="${b.color}" stroke="#332929" stroke-width="2"/>${b.icon}</svg><span><b>Boss: ${esc(b.name)}</b><small>${esc(b.blurb)}</small></span></button>`;
 }
-function bossNode(n, x, y, ok, vis, r, flat) {
+function bossNode(n, x, y, ok, vis, r) {
   const b = BOSSES[bossId()];
   return `<g class="node ${ok ? 'can' : ''}" data-id="${n.id}" transform="translate(${x} ${y})" ${ok ? 'tabindex="0" role="button"' : ''} aria-label="Boss: ${esc(b.name)}">
     ${ok ? nodePulse(n.type, r) : ''}
     <path d="${nodeShape('boss', r)}" fill="${vis ? '#f2a59c' : b.color}" stroke="#332929" stroke-width="3"/>
     <g transform="scale(1.4)">${b.icon}</g>
-    ${flat ? '' : `<text y="${-r - 14}" text-anchor="middle" font-size="15" font-weight="800" fill="${b.color}" stroke="#332929" stroke-width="4" paint-order="stroke">${esc(b.name)}</text>`}</g>`;
+    <text y="${-r - 14}" text-anchor="middle" font-size="15" font-weight="800" fill="${b.color}" stroke="#332929" stroke-width="4" paint-order="stroke">${esc(b.name)}</text></g>`;
 }
 
 // ---------- Mirror Sorcerer: hostile copies of your spells ----------
