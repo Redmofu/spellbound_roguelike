@@ -83,7 +83,7 @@ SPELLS.super = { name: 'Super', tier: -2, cost: 0, color: '#f2a59c', how: 'Your 
 const SUPPORT = ['mend', 'focus', 'shuffle', 'empower', 'haste', 'quick', 'overcharge'];
 const SUMMONS = ['totem', 'sentinel', 'rod', 'blades', 'fox'];
 const MAX_SUMMONS = 3;
-const ONCE = ['mend', 'wildheat', 'icebreak']; // gone for the rest of the fight once cast
+const ONCE = ['mend', 'wildheat', 'icebreak', 'tearcircle', 'twincircle', 'strokecircle']; // gone for the rest of the fight once cast
 
 // =====================================================================
 // Elements: pick 2 of 5 per run (feature item 25). Each element card is its
@@ -121,7 +121,7 @@ function nearestSeen(x, z, max, exclude) { return nearestEnemy(x, z, max, new Se
 // Effect helpers --------------------------------------------------------
 function aimDir(t) { t = t && (aimPoint(t) || t); if (t) { const dx = t.x - P.x, dz = t.z - P.z, d = Math.hypot(dx, dz) || 1; return [dx / d, dz / d]; } return [P.fx, P.fz]; }
 function fireAt(s, t, o = {}) { const [dx, dz] = t && !t.dead ? aimDir(t) : o.dir || aimDir(null); launchFire(dx, dz, { dmg: s.dmg, splash: s.splash || 1.5, speed: 14 }, t, { scale: o.scale || 0.26, burn: o.burn, tok: castTok }); sfx('fire'); }
-function addBlock(n, time) { P.block = (P.ward > 0 ? P.block : 0) + n; P.ward = Math.max(P.ward, time); ringFx(P.x, P.z, 2.2, '#3d97f0', 0.4); sfx('ward'); }
+function addBlock(n, time) { P.block = (P.ward > 0 ? P.block : 0) + n; P.ward = Math.max(P.ward, time); P.fortMax = Math.max(P.fortMax || 0, P.block); ringFx(P.x, P.z, 2.2, '#3d97f0', 0.4); sfx('ward'); }
 function drawExtra() { if (!hand || !hand.queue.length) return; if (hand.slots.length <= HAND) hand.slots.push(hand.queue.shift()); hand.quick = Math.max(hand.quick || 0, 3); hand.ver++; }
 function refund(n) { setTimeout(() => { gainMp(n); num(P.x, 2.2, P.z, `+${n} MP`, '#f3e2d3'); }, 0); }
 function within(x, z, r) { return enemies.filter(e => !e.dead && Math.hypot(e.x - x, e.z - z) < r + e.r); }
@@ -144,9 +144,13 @@ function gainHeat(n) {
   heatFlight();
 }
 function ignite(e, t, tok) {
-  if (e.dead) return;
+  const heats = tok && !tok.heat;
+  if (e.dead) { // the hit killed it before it could burn: in the try-out the flame still counts
+    if (TEST_ON && heats) { tok.heat = true; heatFrom(e); gainHeat(1); }
+    return;
+  }
   e.burn = Math.max(e.burn, t);
-  if (tok && !tok.heat) { tok.heat = true; gainHeat(1); }
+  if (heats) { tok.heat = true; gainHeat(1); }
 }
 // Returns true if this Crack makes the ice Break.
 function crack(e) {
@@ -214,20 +218,41 @@ function chainZap(first, dmg, n, color, onHit, missLen = 9) {
 // Boss fights: a Guard that stops an attack gives MP back, once per Guard.
 const GUARD_MP = 2;
 function guardPays() { if (!P.guardPay) return; P.guardPay = false; gainMp(GUARD_MP); num(P.x, 2.6, P.z, `+${GUARD_MP} MP`, '#7db9f5', true); }
-// Block riders: what happens to the nearest attacker when your block soaks a hit.
+// Who is attacking right now: set while an enemy acts, while its delayed attack lands and while its shot hits.
+let acting = null;
+const attacker = () => acting && !acting.dead ? acting : nearestEnemy(P.x, P.z, 20);
+// Something flies from your shield to the attacker. Damage lands on arrival, so it never kills an enemy in the middle of its own move.
+function payBack(e, dmg, o = {}) {
+  if (!e || e.dead) return;
+  fly('arcane', e, { x: o.x ?? P.x, z: o.z ?? P.z, w: o.w ?? 1.6, speed: o.speed ?? 20, hit: t => { sfx('hit'); hurtEnemy(t, dmg, '#3d97f0', 0, 0, 'reflect'); o.onHit?.(t); } });
+}
+// Mirror Ward: the attack goes back to whoever made it, twice as hard. Bosses take what they dealt, at most REFLECT_BOSS:
+// reflecting alone must not win a boss fight. A room-wide attack is thrown back too, but breaks the mirror.
+function mirrorBack(d, x = P.x, z = P.z, big = false) {
+  const e = attacker(); guardPays(); shell.flash = 1; shell.turn = 1;
+  sfx('mirror'); shake(big ? 0.4 : 0.15, 0.18);
+  const dx = (e ? e.x : x + P.fx) - P.x, dz = (e ? e.z : z + P.fz) - P.z, l = Math.hypot(dx, dz) || 1;
+  sprite('arcHit', P.x + dx / l, 1, P.z + dz / l, 3, { color: '#cfe6ff', grow: 0.3, life: 0.3 });
+  emit(P.x + dx / l, 1, P.z + dz / l, { n: 16, color: '#cfe6ff', speed: 6, up: 2, life: 0.35, size: 0.28 });
+  num(P.x, 2.4, P.z, 'Reflected!', '#cfe6ff', 28);
+  if (e) payBack(e, e.def.boss ? Math.min(REFLECT_BOSS, d) : d * 2, { w: 2.6, speed: 24, onHit: t => { ringFx(t.x, t.z, 1.6 + t.r, '#cfe6ff', 0.35); shake(0.12, 0.12); } });
+  if (big) { P.mirrorT = 0; shards('#cfe6ff'); sfx('shatter'); }
+}
+// Block riders: what happens to the attacker when your block soaks a hit.
 function onBlockHit(soak) {
   guardPays();
   const m = P.wardMods; if (!m) return;
-  const e = nearestEnemy(P.x, P.z, 3);
+  const e = attacker(), near = nearestEnemy(P.x, P.z, 3);
   if (m.cap) m.store = (m.store || 0) + soak;
+  if (m.shell) { gainMp(1); num(P.x, 2.8, P.z, '+1 MP', '#f3e2d3', true); emit(P.x, 1, P.z, { n: 14, color: '#f3e2d3', speed: 3, up: 3, life: 0.5, size: 0.3 }); sfx('coin'); }
+  if (near && m.chill) { chill(near, 3); crack(near); }
   if (!e) return;
-  if (m.chill) { chill(e, 3); crack(e); }
-  if (m.thorns) hurtEnemy(e, m.thorns, '#3d97f0');
+  if (m.thorns) { shell.stab = 1; payBack(e, m.thorns, { w: 1.4, speed: 30 }); }
   if (m.glacier) { e.frozen = Math.max(e.frozen, e.def.boss ? 0.5 : 1.5); crack(e); }
   if (m.ember) { const [dx, dz] = aimDir(e); launchFire(dx, dz, { dmg: m.ember, splash: 1, speed: 14 }, e, { scale: 0.18 }); }
 }
 function onWardEnd() {
-  const m = P.wardMods; P.wardMods = null; if (!m) return;
+  const m = P.wardMods; P.wardMods = null; P.fort = false; P.fortMax = 0; if (!m) return;
   if (m.cap && m.store) { const total = m.store * 0.7, list = within(P.x, P.z, 9).slice(0, 4); list.forEach(e => { boltFx(jagged(new THREE.Vector3(P.x, 1.4, P.z), new THREE.Vector3(e.x, 0.8, e.z)), '#d9fffa'); hurtEnemy(e, total / list.length, '#d9fffa', 0, 0, 'zap'); }); if (list.length) { sfx('zap'); num(P.x, 2.6, P.z, 'Capacitor!', '#d9fffa', true); } }
   if (m.living) { run.hp = Math.min(run.maxHp, run.hp + m.living); num(P.x, 2, P.z, `+${m.living}`, '#5fe8dc', true); }
 }
@@ -265,7 +290,7 @@ const ECARDS = {
   kindle: { el: 'fire', rar: 'common', name: 'Kindle', cost: 2, base: 'circle', marks: ['dot'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 2, splash: 1.4, burn: 3 + L }), line: s => `Deal ${r0(s.dmg)}. Burn ${s.burn} s.`, fx: (s, t) => fireAt(s, t, { burn: s.burn }) },
   lance: { el: 'fire', rar: 'common', name: 'Fire Lance', cost: 2, base: 'circle', marks: ['tail'], look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 3 + L, burn: 2 }), line: s => `Deal ${r0(s.dmg)}. Burn ${s.burn} s. Pierce.`, fx: (s, t) => { sfx('fire'); lineHit(t, 11, 0.7, '#f26419', e => { hurtEnemy(e, s.dmg, '#f26419', 0, 0, 'fire'); ignite(e, s.burn, castTok); }); } },
   firering: { el: 'fire', rar: 'uncommon', name: 'Firestorm Ring', cost: 3, base: 'circle', marks: ['ring'], look: 'meteor', aim: 'target', r: 3.2, st: L => ({ dmg: 3 + L, splash: 3.2, burn: 3 }), line: s => `Deal ${r0(s.dmg)} in a huge burst. Burn ${s.burn} s.`, fx: (s, t) => fireAt(s, t, { scale: 0.4, burn: s.burn }) },
-  twinflame: { el: 'fire', rar: 'uncommon', name: 'Twin Flame', cost: 3, base: 'circle', marks: ['beside:circle'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 3 + L, splash: 1.4, burn: 3 }), line: s => `Deal ${r0(s.dmg)} to 2 enemies. Burn ${s.burn} s.`, fx: (s, t) => { const t2 = twinTarget(t) || t, d2 = aimDir(t2); fireAt(s, t, { burn: s.burn }); setTimeout(() => state === 'room' && fireAt(s, t2, { dir: d2, burn: s.burn }), 120); } },
+  twinflame: { el: 'fire', rar: 'uncommon', name: 'Twin Flame', cost: 3, base: 'circle', marks: ['beside:circle'], look: 'fireball', aim: 'target', r: 1.4, st: L => ({ dmg: 3 + L, splash: 1.4, burn: 3 }), line: s => `Deal ${r0(s.dmg)} to 2 enemies. Burn ${s.burn} s.`, fx: (s, t) => { const t2 = twinTarget(t) || t, d2 = aimDir(t2); fireAt(s, t, { burn: s.burn }); castLater(() => state === 'room' && fireAt(s, t2, { dir: d2, burn: s.burn }), 120); } },
   combust: { el: 'fire', rar: 'uncommon', name: 'Combust', cost: 3, base: 'circle', marks: ['dot', 'ring'], look: 'meteor', aim: 'self', r: 12, st: L => ({ dmg: 2 + L }), line: s => `Burning enemies explode for ${s.dmg} plus all Burn damage left.`, fx: s => { let n = 0; for (const e of enemies.filter(e => !e.dead && e.burn > 0)) { const d = s.dmg + e.burn * burnDmg(); e.burn = 0; n++; ringFx(e.x, e.z, 1.8, '#f26419', 0.4); emit(e.x, 0.8, e.z, { n: 20, color: '#f26419', speed: 5, up: 3, life: 0.5 }); for (const o of within(e.x, e.z, 1.8)) hurtEnemy(o, o === e ? d : d * 0.4, '#f26419', 0, 0, 'fire'); } if (n) { sfx('boom'); shake(0.2, 0.2); } else padMsg('Nothing to combust', 'Set enemies on fire first (Kindle, Burn)', '#f26419'); } },
   // Rare growth cards change a rule for the rest of the fight, so they leave the deck until the next one (ONCE).
   wildheat: { el: 'fire', rar: 'rare', name: 'Spreading Fire', cost: 4, base: 'circle', marks: ['inner:square'], look: 'meteor', aim: 'self', r: 12, st: L => ({ heat: 3 + L * 3 }), line: s => `+${s.heat} Heat. This fight, Burn spreads to nearby enemies. Once per fight.`, fx: s => { P.burnSpread = true; gainHeat(s.heat); ringFx(P.x, P.z, 8, '#f26419', 0.7); } },
@@ -282,25 +307,25 @@ const ECARDS = {
   static: { el: 'lightning', rar: 'common', name: 'Static Burst', cost: 2, base: 'zigzag', marks: ['check'], look: 'lightning', aim: 'target', r: 1.2, st: L => ({ dmg: 2, mp: 1 + L }), line: s => `Deal ${r0(s.dmg)}. Chain 2. +${s.mp} MP.`, fx: (s, t) => { chainZap(t, s.dmg, 2, '#d9fffa'); refund(s.mp); } },
   jolt: { el: 'lightning', rar: 'common', name: 'Jolt', cost: 1, base: 'zigzag', marks: ['dot'], look: 'lightning', aim: 'target', r: 1.2, st: L => ({ dmg: 1 + L }), line: s => `Deal ${r0(s.dmg)}. Shock.`, fx: (s, t) => chainZap(t, s.dmg, 1, '#d9fffa', e => { e.shock = true; num(e.x, 2.4, e.z, 'Shocked', '#d9fffa'); }) },
   flash: { el: 'lightning', rar: 'common', name: 'Flash Step', cost: 2, base: 'zigzag', marks: ['tail'], look: 'blink', aim: 'move', r: 1, st: L => ({ dmg: 2 + L, dist: 5 + L }), line: s => `Dash ${s.dist} m. Deal ${r0(s.dmg)} to all you pass.`, fx: s => { const [dx, dz] = moveDir(), ox = P.x, oz = P.z; sfx('zap'); for (const e of enemies) { if (e.dead) continue; const t = Math.max(0, Math.min(1, ((e.x - ox) * dx + (e.z - oz) * dz) / s.dist)); if (Math.hypot(e.x - (ox + dx * s.dist * t), e.z - (oz + dz * s.dist * t)) < 1 + e.r) hurtEnemy(e, s.dmg, '#d9fffa', 0, 0, 'zap'); } P.x += dx * s.dist; P.z += dz * s.dist; collide(P, 0.4); P.inv = Math.max(P.inv, 0.35); hero.g.position.set(P.x, 0, P.z); boltFx(jagged(new THREE.Vector3(ox, 1, oz), new THREE.Vector3(P.x, 1, P.z), 6, 0.3), '#d9fffa'); } },
-  overload: { el: 'lightning', rar: 'uncommon', name: 'Overload', cost: 3, base: 'zigzag', marks: ['beside:zigzag'], look: 'storm', aim: 'self', r: 9, st: L => ({ dmg: 2, n: 3 + L * 2 }), line: s => `${s.n} bolts, +1 per Charge. Each deals ${r0(s.dmg)}.`, fx: s => { const n = s.n + (P.charge || 0); P.charge = 0; const list = enemies.filter(e => !e.dead); sfx('zap'); for (let i = 0; i < n && list.length; i++) { const e = pick(list); setTimeout(() => { if (e.dead || state !== 'room') return; boltFx(jagged(new THREE.Vector3(e.x, 10, e.z - 2), new THREE.Vector3(e.x, 0.3, e.z), 7, 0.6), '#d9fffa', 0.09, 0.25); hurtEnemy(e, s.dmg, '#d9fffa', 0, 0, 'zap!'); }, i * 110); } } },
+  overload: { el: 'lightning', rar: 'uncommon', name: 'Overload', cost: 3, base: 'zigzag', marks: ['beside:zigzag'], look: 'storm', aim: 'self', r: 9, st: L => ({ dmg: 2, n: 3 + L * 2 }), line: s => `${s.n} bolts, +1 per Charge (up to 10). Each deals ${r0(s.dmg)}.`, fx: s => { const n = s.n + Math.min(10, P.charge || 0); const list = enemies.filter(e => !e.dead); sfx('zap'); for (let i = 0; i < n && list.length; i++) { const e = pick(list); castLater(() => { if (e.dead || state !== 'room') return; boltFx(jagged(new THREE.Vector3(e.x, 10, e.z - 2), new THREE.Vector3(e.x, 0.3, e.z), 7, 0.6), '#d9fffa', 0.09, 0.25); hurtEnemy(e, s.dmg, '#d9fffa', 0, 0, 'zap!'); }, i * 110); } } },
   // Neutral basic attack, in every starter deck. Matched by its own template (no recipe).
   strike: { el: 'neutral', rar: 'starter', name: 'Magic Bolt', cost: 1, noRecipe: true, how: 'A V shape', look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 2 + L }), line: s => `Deal ${r0(s.dmg)}.`, fx: (s, t) => { sfx('zap'); fly('neutral', t, { w: 2.1, hit: e => hurtEnemy(e, s.dmg, '#f0e6e2', 0, 0, 'zap!') }); } },
   // Arcane
-  missile: { el: 'arcane', rar: 'starter', name: 'Arcane Missile', cost: 2, noRecipe: true, how: 'A ^ shape, like an arrowhead pointing up', look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 1, n: 4 + L }), line: s => `${s.n} homing bolts. Each deals ${r0(s.dmg)}.`, fx: s => { const foe = P.foe && !P.foe.dead ? P.foe : nearestEnemy(P.x, P.z, 30); for (let i = 0; i < s.n; i++) setTimeout(() => { if (state === 'room') missileAt(s.dmg, foe || { x: P.x + P.fx * 9, z: P.z + P.fz * 9 }); }, i * 120); } },
+  missile: { el: 'arcane', rar: 'starter', name: 'Arcane Missile', cost: 2, noRecipe: true, how: 'A ^ shape, like an arrowhead pointing up', look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 1, n: 4 + L }), line: s => `${s.n} homing bolts. Each deals ${r0(s.dmg)}.`, fx: s => { const foe = P.foe && !P.foe.dead ? P.foe : nearestEnemy(P.x, P.z, 30); for (let i = 0; i < s.n; i++) castLater(() => { if (state === 'room') missileAt(s.dmg, foe || { x: P.x + P.fx * 9, z: P.z + P.fz * 9 }); }, i * 120); } },
   wardinsight: { el: 'arcane', rar: 'common', name: 'Ward of Insight', cost: 2, base: 'square', marks: ['curl'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 11 + L * 3 }), line: s => `Block ${s.block}. Draw 1 card.`, fx: s => { addBlock(s.block, 4); drawExtra(); } },
-  spiked: { el: 'arcane', rar: 'common', name: 'Spiked Ward', cost: 2, base: 'square', marks: ['dot'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 8 + L * 3, thorns: 2 + L }), line: s => `Block ${s.block}. Attackers take ${s.thorns}.`, fx: s => { addBlock(s.block, 4); wardMods({ thorns: s.thorns }); } },
-  shell: { el: 'arcane', rar: 'common', name: 'Mana Shell', cost: 2, base: 'square', marks: ['check'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 7 + L * 3, mp: 1 + L }), line: s => `Block ${s.block}. +${s.mp} MP.`, fx: s => { addBlock(s.block, 4); refund(s.mp); } },
-  repulse: { el: 'arcane', rar: 'common', name: 'Repulse', cost: 2, base: 'square', marks: ['tail'], look: 'ward', aim: 'self', r: 5, st: L => ({ block: 4 + L * 2, dmg: 1 }), line: s => `Block ${s.block}. Throw nearby enemies back.`, fx: s => { addBlock(s.block, 3); const [cx, cz] = [P.x, P.z]; ringFx(cx, cz, 5, '#3d97f0', 0.5); for (const e of within(cx, cz, 5)) { const dx = e.x - cx, dz = e.z - cz, d = Math.hypot(dx, dz) || 1; hurtEnemy(e, s.dmg, '#3d97f0', dx / d * 22, dz / d * 22); } } },
-  slam: { el: 'arcane', rar: 'uncommon', name: 'Ward Slam', cost: 3, base: 'square', marks: ['xin'], look: 'frost', aim: 'self', r: 4, st: L => ({ mul: 0.5 + L * 0.2 }), line: s => `Deal ${Math.round(s.mul * 100)}% of your Block around you.`, fx: s => { const d = Math.max(1, (P.ward > 0 ? P.block : 0) * s.mul); shake(0.2, 0.2); sfx('boom'); const [cx, cz] = [P.x, P.z]; ringFx(cx, cz, 4, '#3d97f0', 0.5); for (const e of within(cx, cz, 4)) hurtEnemy(e, d, '#3d97f0'); } },
-  fortress: { el: 'arcane', rar: 'uncommon', name: 'Fortress', cost: 4, base: 'square', marks: ['inner:square'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 20 + L * 5 }), line: s => `Block ${s.block} for 20 s.`, fx: s => addBlock(s.block, 20) },
-  mirror: { el: 'arcane', rar: 'rare', name: 'Mirror Ward', cost: 4, base: 'square', marks: ['ring'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 5 + L * 3, time: 4 + L * 1.5 }), line: s => `Block ${s.block}. Reflect shots for ${s.time} s.`, fx: s => { addBlock(s.block, s.time); P.mirrorT = s.time; } },
+  spiked: { el: 'arcane', rar: 'common', name: 'Spiked Ward', cost: 2, base: 'square', marks: ['dot'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 8 + L * 3, thorns: 3 + L }), line: s => `Block ${s.block}. Attackers take ${s.thorns}.`, fx: s => { addBlock(s.block, 4); wardMods({ thorns: s.thorns }); } },
+  shell: { el: 'arcane', rar: 'common', name: 'Mana Shell', cost: 2, base: 'square', marks: ['check'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 7 + L * 3, mp: 1 + L }), line: s => `Block ${s.block}. +${s.mp} MP, and +1 MP per hit blocked.`, fx: s => { addBlock(s.block, 4); wardMods({ shell: true }); refund(s.mp); } },
+  repulse: { el: 'arcane', rar: 'common', name: 'Repulse', cost: 2, base: 'square', marks: ['tail'], look: 'ward', aim: 'self', r: 5, st: L => ({ block: 4 + L * 2, dmg: 2 }), line: s => `Block ${s.block}. Deal ${r0(s.dmg)}. Blow enemies and shots away.`, fx: s => { addBlock(s.block, 3); repulseWave(s.dmg); } },
+  slam: { el: 'arcane', rar: 'uncommon', name: 'Ward Slam', cost: 3, base: 'square', marks: ['xin'], look: 'frost', aim: 'self', r: 4, st: L => ({ mul: 0.5 + L * 0.2 }), line: s => `Deal ${Math.round(s.mul * 100)}% of your Block around you.`, fx: s => { const d = Math.max(1, (P.ward > 0 ? P.block : 0) * s.mul); shake(0.35, 0.25); sfx('boom'); const [cx, cz] = [P.x, P.z]; shell.flash = 1; ringFx(cx, cz, 4, '#3d97f0', 0.5); domeFx(4, '#3d97f0'); shards('#3d97f0', 7); for (const e of within(cx, cz, 4)) hurtEnemy(e, d, '#3d97f0'); } },
+  fortress: { el: 'arcane', rar: 'uncommon', name: 'Fortress', cost: 4, base: 'square', marks: ['inner:square'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 20 + L * 5 }), line: s => `Block ${s.block}. Lasts until used up.`, fx: s => { P.fort = true; P.fortMax = 0; shell.rise = 0; addBlock(s.block, Infinity); sfx('wall'); shake(0.25, 0.25); emit(P.x, 0.2, P.z, { n: 30, color: '#8fb9ea', speed: 4, up: 2, life: 0.5, spread: 1 }); } },
+  mirror: { el: 'arcane', rar: 'rare', name: 'Mirror Ward', cost: 4, base: 'square', marks: ['ring'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 5 + L * 3, time: 4 + L * 1.5 }), line: s => `Block ${s.block}. Throw attacks back for ${s.time} s.`, fx: s => { addBlock(s.block, s.time + 3); P.mirrorT = s.time; shell.turn = 1; sfx('mirror'); } },
   // Nature
   snare: { el: 'nature', rar: 'starter', name: 'Vine Snare', cost: 2, base: 'wave', marks: [], look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 2 + L, root: 1.8 + L * 0.5 }), line: s => `Deal ${r0(s.dmg)}. Root ${+s.root.toFixed(1)} s. Pierce.`, fx: (s, t) => lineHit(t, 9, 0.9, '#c4855f', e => { root(e, s.root); hurtEnemy(e, s.dmg, '#c4855f'); }, true, true) },
   whip: { el: 'nature', rar: 'common', name: 'Thorn Whip', cost: 2, base: 'wave', marks: ['tail'], look: 'lightning', aim: 'target', r: 1, st: L => ({ dmg: 3 + L }), line: s => `Deal ${r0(s.dmg)}. Pull the enemy to you.`, fx: (s, t) => { if (!t) return void boltFx([new THREE.Vector3(P.x, 1, P.z), new THREE.Vector3(P.x + P.fx * rayStop(P.x, P.z, P.fx, P.fz, 6), 0.6, P.z + P.fz * rayStop(P.x, P.z, P.fx, P.fz, 6))], '#c4855f', 0.06, 0.3); boltFx([new THREE.Vector3(P.x, 1, P.z), new THREE.Vector3(t.x, 1, t.z)], '#c4855f', 0.06, 0.3); hurtEnemy(t, s.dmg, '#c4855f'); if (!t.def.boss) { const dx = P.x - t.x, dz = P.z - t.z, d = Math.hypot(dx, dz) || 1; if (d > 1.6) { t.x += dx / d * (d - 1.5); t.z += dz / d * (d - 1.5); } } } },
-  seed: { el: 'nature', rar: 'common', name: 'Seed Bomb', cost: 2, base: 'wave', marks: ['dot'], look: 'meteor', aim: 'target', r: 2.5, st: L => ({ dmg: 2, root: 2 + L * 0.5 }), line: s => `Bursts after 1 s. Deal ${s.dmg}. Root ${+s.root.toFixed(1)} s.`, fx: (s, t, grade, plan) => { const { x, z } = plan.spots[0]; discFx(x, z, 2.5, '#c4855f', 1, 0.25); setTimeout(() => { if (state !== 'room') return; ringFx(x, z, 2.5, '#c4855f', 0.5); for (const e of within(x, z, 2.5)) { root(e, s.root); hurtEnemy(e, s.dmg, '#c4855f'); } }, 1000); } },
+  seed: { el: 'nature', rar: 'common', name: 'Seed Bomb', cost: 2, base: 'wave', marks: ['dot'], look: 'meteor', aim: 'target', r: 2.5, st: L => ({ dmg: 2, root: 2 + L * 0.5 }), line: s => `Bursts after 1 s. Deal ${s.dmg}. Root ${+s.root.toFixed(1)} s.`, fx: (s, t, grade, plan) => { const { x, z } = plan.spots[0]; discFx(x, z, 2.5, '#c4855f', 1, 0.25); castLater(() => { if (state !== 'room') return; ringFx(x, z, 2.5, '#c4855f', 0.5); for (const e of within(x, z, 2.5)) { root(e, s.root); hurtEnemy(e, s.dmg, '#c4855f'); } }, 1000); } },
   overgrowth: { el: 'nature', rar: 'rare', name: 'Overgrowth', cost: 4, base: 'circle', marks: ['inner:wave'], look: 'blizzard', aim: 'self', r: 12, st: L => ({ root: 3 + L, heal: 1 }), line: s => `Root all enemies ${s.root} s. Heal ${s.heal} for each.`, fx: s => { const list = enemies.filter(e => !e.dead); list.forEach(e => { root(e, s.root); hurtEnemy(e, 1, '#c4855f'); }); const h = list.length * s.heal; run.hp = Math.min(run.maxHp, run.hp + h); if (h) num(P.x, 2, P.z, `+${h}`, '#5fe8dc', true); ringFx(P.x, P.z, 10, '#c4855f', 0.8); } },
   // Fusion cards (only offered to that pair of elements)
-  frostfire: { el: 'fusion', pair: 'fire+ice', rar: 'rare', name: 'Frostfire Comet', cost: 4, base: 'circle', marks: ['inner:triangle'], look: 'meteor', aim: 'crowd', r: 3, st: L => ({ dmg: 4 + L }), line: s => `Deal ${r0(s.dmg + 2)}. Burn 4 s. Freeze 1.5 s.`, fx: (s, t, grade, plan) => { const { x, z } = plan.spots[0], tok = castTok; setTimeout(() => { if (state !== 'room') return; sfx('boom'); shake(0.25, 0.25); ringFx(x, z, 3, '#f26419', 0.5); ringFx(x, z, 2.6, '#00d6c7', 0.5); for (const e of within(x, z, 3)) { hurtEnemy(e, s.dmg, '#feb9ad', 0, 0, 'fire'); ignite(e, 4, tok); e.frozen = Math.max(e.frozen, e.def.boss ? 0.5 : 1.5); hurtEnemy(e, 2, '#ffffff'); crack(e); } }, 450); discFx(x, z, 3, '#feb9ad', 0.5, 0.25); } },
+  frostfire: { el: 'fusion', pair: 'fire+ice', rar: 'rare', name: 'Frostfire Comet', cost: 4, base: 'circle', marks: ['inner:triangle'], look: 'meteor', aim: 'crowd', r: 3, st: L => ({ dmg: 4 + L }), line: s => `Deal ${r0(s.dmg + 2)}. Burn 4 s. Freeze 1.5 s.`, fx: (s, t, grade, plan) => { const { x, z } = plan.spots[0], tok = castTok; castLater(() => { if (state !== 'room') return; sfx('boom'); shake(0.25, 0.25); ringFx(x, z, 3, '#f26419', 0.5); ringFx(x, z, 2.6, '#00d6c7', 0.5); for (const e of within(x, z, 3)) { hurtEnemy(e, s.dmg, '#feb9ad', 0, 0, 'fire'); ignite(e, 4, tok); e.frozen = Math.max(e.frozen, e.def.boss ? 0.5 : 1.5); hurtEnemy(e, 2, '#ffffff'); crack(e); } }, 450); discFx(x, z, 3, '#feb9ad', 0.5, 0.25); } },
   plasma: { el: 'fusion', pair: 'fire+lightning', rar: 'rare', name: 'Plasma Bolt', cost: 4, base: 'circle', marks: ['beside:zigzag'], look: 'lightning', aim: 'target', r: 1.2, st: L => ({ dmg: 3 + L }), line: s => `Deal ${r0(s.dmg)}. Chain 4. Burn 3 s.`, fx: (s, t) => chainZap(t, s.dmg, 4, '#fe9e7e', e => ignite(e, 3, castTok)) },
   ember: { el: 'fusion', pair: 'arcane+fire', rar: 'rare', name: 'Ember Bastion', cost: 4, base: 'square', marks: ['inner:circle'], look: 'ward', aim: 'self', r: 2, st: L => ({ block: 11 + L * 3, fire: 2 + L }), line: s => `Block ${s.block}. Fireballs hit attackers for ${s.fire}.`, fx: s => { addBlock(s.block, 6); wardMods({ ember: s.fire }); } },
   wildfire: { el: 'fusion', pair: 'fire+nature', rar: 'rare', name: 'Wildfire', cost: 4, base: 'wave', marks: ['beside:circle'], look: 'lightning', aim: 'target', r: 1, st: L => ({ root: 2.5 + L * 0.5, burn: 5 + L }), line: s => `Root ${s.root} s. Burn ${s.burn} s, and it spreads. Pierce.`, fx: (s, t) => { const hit = lineHit(t, 9, 1, '#fe9673', e => { root(e, s.root); ignite(e, s.burn, castTok); }, true, true); for (const e of hit) for (const o of within(e.x, e.z, 2)) o.burn = Math.max(o.burn, s.burn * 0.6); } },
@@ -323,6 +348,22 @@ const MARK_WORDS = { dot: 'a dot beside it (just tap)', curl: 'a small loop besi
 const SHAPE_WORDS = { circle: 'A circle', triangle: 'A triangle', square: 'A square', zigzag: 'A zigzag, top to bottom', wave: 'A wave ~ left to right', star: 'a star' };
 function howOf(base, marks) { const ws = marks.map(m => { const [k, a] = m.split(':'); const w = MARK_WORDS[k]; return typeof w === 'function' ? w(SHAPE_WORDS[a].replace(/^A /, '').toLowerCase().split(',')[0]) : w; }); return SHAPE_WORDS[base] + (ws.length ? ', then ' + ws.join(', then ') : ''); }
 const MARK_ICON = { dot: 'status', curl: 'cards', underline: 'block', check: 'mana', ring: 'area', tail: 'pierce', cross: 'status' };
+// Magic circles: drawn once, they lie under you until the fight ends and change a rule. No limit: copies add up,
+// but every circle takes a place in the deck. Keepers (mini bosses) give them.
+// In the try-out only, until Redmofu has played them. st: what an upgrade changes.
+const TEST_ON = /^Test version/.test(document.title) || location.hash === '#test';
+const CIRCLES = {
+  tearcircle: { el: 'neutral', rar: 'rare', name: 'Tearing Circle', cost: 3, base: 'circle', marks: ['inring', 'core:zigzag'], color: '#ff5b47', look: 'ward', aim: 'self', r: 2, st: L => ({ pow: 0.5 + L * 0.25 }), line: s => `This fight, a card that tears casts itself at ${s.pow * 100}% power.`, sub: 'Torn cards cast themselves', how: 'A big circle, a circle inside it, then a small zigzag in the middle' },
+  twincircle: { el: 'neutral', rar: 'rare', name: 'Twin Circle', cost: 3, base: 'circle', marks: ['inring', 'core:triangle'], color: '#ffc44d', look: 'ward', aim: 'self', r: 2, st: L => ({ mp: L }), line: s => `This fight, Perfect drawings cast twice${s.mp ? ` and give ${s.mp} MP` : ''}.`, sub: 'Perfect drawings cast twice', how: 'A big circle, a circle inside it, then a small triangle in the middle' },
+  strokecircle: { el: 'neutral', rar: 'rare', name: 'One-Line Circle', cost: 3, base: 'circle', marks: ['inring', 'across'], color: '#8fd0ff', look: 'ward', aim: 'self', r: 2, st: L => ({ dmg: L }), line: s => `This fight, one-stroke spells hit once more${s.dmg ? `, for ${s.dmg} more damage` : ''}.`, sub: 'One-stroke spells hit once more', how: 'A big circle, a circle inside it, then a line through both' },
+};
+for (const [id, c] of Object.entries(CIRCLES)) c.fx = s => layCircle(id, s);
+if (TEST_ON) Object.assign(ECARDS, CIRCLES);
+// Try-out only: sets a whole group on fire and hardly hurts, so weak enemies live long enough to burn.
+if (TEST_ON) ECARDS.cinders = { el: 'fire', rar: 'uncommon', name: 'Cinders', cost: 2, base: 'circle', marks: ['check'], look: 'fireball', aim: 'target', r: 2.6, st: L => ({ dmg: 1, splash: 2.6, burn: 4 + L * 2 }), line: s => `Deal ${r0(s.dmg)} in a big burst. Burn ${s.burn} s.`, fx: (s, t) => fireAt(s, t, { burn: s.burn }) };
+ELEMS.lightning.theme = 'Charge makes every spell jump to more enemies';
+ELEMS.arcane.theme = 'Every few casts, a spell repeats for free';
+ELEMS.nature.theme = 'A tree grows beside you and copies your last element';
 for (const [id, c] of Object.entries(ECARDS)) {
   SPELLS[id] = { name: c.name, tier: c.rar === 'rare' ? 2 : 1, cost: c.cost, color: c.el === 'fusion' ? '#feb9ad' : c.el === 'neutral' ? '#f0e6e2' : ELEMS[c.el].color, how: c.how || howOf(c.base, c.marks), el: c.el, rar: c.rar, pair: c.pair, support: c.el === 'neutral' || undefined };
   if (!c.noRecipe) registerRecipe(id, c.base, c.marks, c.rar === 'rare' ? 1.5 : c.rar === 'uncommon' ? 1.6 : 1.7);
@@ -500,6 +541,31 @@ Object.assign(ENEMIES, {
   mimic: { name: 'Mimic', hp: 19, speed: 3.0, dmg: 3, r: 0.7, gold: 15, elite: true, intent: true },
 });
 
+// Keepers: mini bosses. Each stands on one of the magic circles, which works for them while they live. They give a circle.
+Object.assign(ENEMIES, {
+  keeperTear: { name: 'Keeper of Tearing', rule: 'Your cards tear twice as fast', circle: 'tearcircle', hp: 25, speed: 2.3, dmg: 4, r: 0.85, gold: 20, elite: true, intent: true, barY: 3 },
+  keeperTwin: { name: 'Keeper of Twins', rule: 'Splits in two at half health', circle: 'twincircle', hp: 26, speed: 2.1, dmg: 3, r: 0.85, gold: 20, elite: true, intent: true, barY: 3 },
+  keeperLine: { name: 'Keeper of One Line', rule: 'Every shot comes twice', circle: 'strokecircle', hp: 22, speed: 2.6, dmg: 2, r: 0.75, gold: 20, elite: true, intent: true, barY: 3 },
+});
+const BOSS_HP = TEST_ON ? 1.8 : 1; // the longer way makes much stronger decks
+const KEEPERS = ['keeperTear', 'keeperTwin', 'keeperLine'];
+const keeperAlive = type => enemies.some(e => !e.dead && e.type === type);
+// A big version of a normal enemy in the colour of its circle, standing on it.
+function keeperModel(type, model, scale) {
+  const col = new THREE.Color(CIRCLES[ENEMIES[type].circle].color), was = new Map();
+  model.g.traverse(o => { if (!o.isMesh || !o.material.color || o.material.transparent || o.material.isMeshBasicMaterial) return; if (!was.has(o.material)) { const m = o.material.clone(); m.color.lerp(col, 0.45); was.set(o.material, m); } o.material = was.get(o.material); });
+  model.g.scale.setScalar(scale);
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: circlePic(ENEMIES[type].circle), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9 }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06; ring.scale.setScalar(1.5); model.g.add(ring);
+  model.ring = ring; model.barY = 3;
+  return model;
+}
+let lastKeeper = '';
+function keeperWaves(row) {
+  const k = lastKeeper = pick(KEEPERS.filter(x => x !== lastKeeper));
+  return [[k, ...(depth(row) >= 3 ? ['imp'] : []), ...(depth(row) >= 5 ? ['splitter'] : [])]];
+}
+
 // ---------- boss pool: one boss per run, shown on the map from the start ----------
 const BOSSES = {
   witch: { name: 'The Abyss Witch', color: '#ff3b26', bar: 'linear-gradient(#ff8977,#a32921)', blurb: 'Guard her Falling Curse, then slash while she is open. Later, stay in the moving light.',
@@ -585,7 +651,7 @@ function drinkPotion(i) {
   padMsg(p.name, p.desc, p.color);
   if (id === 'heal') { const h = Math.round(run.maxHp * 0.3); run.hp = Math.min(run.maxHp, run.hp + h); num(P.x, 2, P.z, `+${h}`, '#5fe8dc', true); }
   if (id === 'mana') { run.mp = run.maxMp; P.freeCast = 3; }
-  if (id === 'stone') { P.ward = 30; P.block = Math.max(P.block || 0, 11); P.stoneskin = true; ringFx(P.x, P.z, 2, p.color, 0.5); }
+  if (id === 'stone') { P.ward = Math.max(P.ward, 30); P.block = Math.max(P.block || 0, 11); P.stoneskin = true; ringFx(P.x, P.z, 2, p.color, 0.5); }
   if (id === 'time') { P.chrono = Math.max(P.chrono, 4); }
   if (id === 'fresh') {
     const old = hand.slots.filter(c => c && c.name !== 'hex' && !c.kept);
@@ -612,23 +678,34 @@ window.claude?.hot?.snapshot?.(() => ({ run: saved }));
 // =====================================================================
 // Map (Slay the Spire style: rows of nodes, branching paths, boss on top)
 // =====================================================================
-const ROWS = 7, COLS = 4;
+// The try-out has a longer way to the boss, with three rows where every path chooses between an elite (a relic)
+// and a Keeper (a magic circle). depth(): how far along a row is on the old scale of 0 to 6, for the kinds of enemies.
+const ROWS = TEST_ON ? 12 : 7, COLS = 4, CHOICE_ROWS = TEST_ON ? [3, 6, 9] : [];
+const depth = row => TEST_ON ? Math.round(row * 6 / (ROWS - 1)) : row;
 function genMap() {
   const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
   const edges = new Set();
   const starts = shuffle([0, 1, 2, 3]);
-  for (let p = 0; p < 5; p++) {
-    let c = p < 4 ? starts[p] : randi(0, COLS - 1);
-    for (let r = 0; r < ROWS; r++) {
+  // the row before a choice row leaves one side empty, so every room in it can lead to two neighbours without crossing lines
+  const side = CHOICE_ROWS.map(() => randi(0, 1)), flip = CHOICE_ROWS.map(() => randi(0, 1));
+  const forks = (r, c) => { const i = CHOICE_ROWS.indexOf(r + 1); return i < 0 ? null : [c - side[i], c - side[i] + 1]; };
+  const walk = (from, c) => {
+    for (let r = from; r < ROWS; r++) {
       grid[r][c] = grid[r][c] || { row: r, col: c, next: new Set() };
       if (r < ROWS - 1) {
-        let nc = clamp(c + randi(-1, 1), 0, COLS - 1);
+        const i = CHOICE_ROWS.indexOf(r + 2), lo = i < 0 ? 0 : side[i], hi = i < 0 ? COLS - 1 : COLS - 2 + side[i];
+        let nc = forks(r, c)?.[randi(0, 1)] ?? clamp(c + randi(-1, 1), lo, hi);
         if (nc !== c && edges.has(`${r},${nc}>${r + 1},${c}`)) nc = c; // no crossing lines
         edges.add(`${r},${c}>${r + 1},${nc}`);
         grid[r][c].next.add(`${r + 1},${nc}`);
         c = nc;
       }
     }
+  };
+  for (let p = 0; p < 5; p++) walk(0, p < 4 ? starts[p] : randi(0, COLS - 1));
+  for (const row of CHOICE_ROWS) for (const n of [...grid[row - 1]]) if (n) for (const c of forks(row - 1, n.col)) {
+    n.next.add(`${row},${c}`); edges.add(`${row - 1},${n.col}>${row},${c}`);
+    if (!grid[row][c]) walk(row, c);
   }
   const nodes = [];
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
@@ -637,15 +714,17 @@ function genMap() {
     let type;
     if (r === 0) type = 'fight';
     else if (r === ROWS - 1) type = 'rest';
+    else if (CHOICE_ROWS.includes(r)) type = (c + flip[CHOICE_ROWS.indexOf(r)]) % 2 ? 'elite' : 'mini'; // neighbours differ: relic or circle
     else {
-      const w = [['fight', 46], ['event', 24], ['elite', r >= 2 ? 15 : 0], ['merchant', r >= 2 ? 10 : 0], ['rest', r >= 3 && r < ROWS - 2 ? 8 : 0]];
+      const w = TEST_ON ? [['fight', 50], ['event', 20], ['merchant', r >= 2 ? 14 : 0], ['rest', CHOICE_ROWS.includes(r + 1) && r > 3 ? 40 : r > 3 ? 8 : 0]]
+        : [['fight', 46], ['event', 24], ['elite', r >= 2 ? 15 : 0], ['merchant', r >= 2 ? 10 : 0], ['rest', r >= 3 && r < ROWS - 2 ? 8 : 0]];
       let t = Math.random() * w.reduce((s, x) => s + x[1], 0);
       type = w.find(x => (t -= x[1]) < 0)[0];
     }
     nodes.push({ id: `${r},${c}`, row: r, col: c, type, next: [...n.next], jx: rand(-12, 12), jy: rand(-8, 8) });
   }
   if (!nodes.some(n => n.type === 'merchant')) {
-    const cand = nodes.filter(n => n.row >= 2 && n.row <= 5 && n.type !== 'elite');
+    const cand = nodes.filter(n => n.row >= 2 && n.row <= ROWS - 2 && n.type !== 'elite' && !CHOICE_ROWS.includes(n.row));
     if (cand.length) pick(cand).type = 'merchant';
   }
   if (!nodes.some(n => n.type === 'elite')) {
@@ -700,6 +779,11 @@ function sfx(k) {
     case 'zap': for (let i = 0; i < 4; i++) tone('sawtooth', rand(600, 1400), rand(100, 300), 0.06, 0.07, i * 0.04); noise(0.25, 5000, 2000, 0.2, 1); break;
     case 'ice': for (let i = 0; i < 5; i++) tone('sine', 1400 + i * 300, 2400 + i * 300, 0.12, 0.05, i * 0.03); break;
     case 'ward': tone('sine', 300, 900, 0.35, 0.12); tone('triangle', 450, 1350, 0.35, 0.06); break;
+    case 'block': tone('triangle', 520, 260, 0.14, 0.14); noise(0.08, 2600, 1200, 0.2, 3); break;
+    case 'mirror': tone('sine', 1500, 2600, 0.18, 0.09); tone('sine', 2100, 3400, 0.22, 0.05, 0.05); noise(0.12, 4000, 7000, 0.12, 2); break;
+    case 'shatter': noise(0.35, 5000, 1500, 0.28, 1.2); for (let i = 0; i < 4; i++) tone('triangle', rand(1400, 2600), rand(500, 900), 0.12, 0.05, i * 0.05); break;
+    case 'wall': noise(0.3, 260, 80, 0.5, 0.8); tone('sine', 130, 55, 0.25, 0.25); break;
+    case 'gust': noise(0.45, 300, 2200, 0.4, 0.7); tone('sine', 160, 70, 0.3, 0.2); break;
     case 'cast': tone('triangle', 500, 1200, 0.18, 0.08); break;
     case 'fail': tone('square', 180, 120, 0.18, 0.06); break;
     case 'hurt': tone('square', 200, 60, 0.2, 0.15); noise(0.1, 800, 300, 0.2); break;
@@ -941,7 +1025,7 @@ function rushSprite(el, dx, dz, len) {
 let flights = [];
 function fly(el, e, o) {
   const [fx, fz] = o.seek ? [P.fx, P.fz] : aimDir(e), p = e && !o.seek && aimPoint(e);
-  const l = lookOf(el), f = { el, e, off: p ? { x: p.x - e.x, z: p.z - e.z } : null, x: P.x + fx * 0.4, z: P.z + fz * 0.4, vx: fx, vz: fz, bend: 0, t: 0, dead: false, speed: 18, w: 1.8, range: 12, ...o };
+  const l = lookOf(el), f = { el, e, off: p ? { x: p.x - e.x, z: p.z - e.z } : null, x: P.x + fx * 0.4, z: P.z + fz * 0.4, vx: fx, vz: fz, bend: 0, t: 0, dead: false, speed: 18, w: 1.8, range: 12, tok: castTok, ...o };
   if (f.bend) { const c = Math.cos(f.bend), d = Math.sin(f.bend); [f.vx, f.vz] = [f.vx * c - f.vz * d, f.vx * d + f.vz * c]; }
   flights.push(f);
   sprite(l.fly, f.x, 1, f.z, f.w, { flat: true, color: l.tint, hold: s => { s.x = f.x; s.z = f.z; s.rot = Math.atan2(f.vz, f.vx); return !f.dead; } });
@@ -956,7 +1040,7 @@ function updateFlights(dt) {
       const dx = to.x - f.x, dz = to.z - f.z, d = Math.hypot(dx, dz) || 1, turn = f.bend ? Math.min(1, f.t * 5) : 1;
       f.vx += (dx / d - f.vx) * turn; f.vz += (dz / d - f.vz) * turn;
       const v = Math.hypot(f.vx, f.vz) || 1; f.vx /= v; f.vz /= v;
-      if (d < f.speed * dt + (f.e ? f.e.r * 0.6 : 0.1) || f.t > 1.6) { f.dead = true; if (f.e) f.hit(f.e); else f.miss?.(); continue; }
+      if (d < f.speed * dt + (f.e ? f.e.r * 0.6 : 0.1) || f.t > 1.6) { f.dead = true; if (f.e) asCast(f.tok, () => f.hit(f.e)); else f.miss?.(); continue; }
     } else if (f.t * f.speed > f.range) { f.dead = true; continue; }
     f.x += f.vx * f.speed * dt; f.z += f.vz * f.speed * dt;
     for (const o of room.obs) {
@@ -1295,6 +1379,9 @@ function makeMimic() {
   return { g, body, lid, mats: [wood, wood2], barY: 1.7 };
 }
 const ROSTER_MODELS = {
+  keeperTear: () => keeperModel('keeperTear', makeKnight(), 1.35),
+  keeperTwin: () => keeperModel('keeperTwin', makeKnight(true), 1.3),
+  keeperLine: () => keeperModel('keeperLine', makeImp(), 1.9),
   splitter: () => makeSplitter(false), splitling: () => makeSplitter(true), thornback: makeThornback, fuse: makeFuse, shaman: makeShaman,
   hexer: makeHexer, ink: makeInk, leech: makeLeech, golem: makeGolem, twinFire: () => makeTwin(true), twinIce: () => makeTwin(false), mimic: makeMimic,
 };
@@ -1372,6 +1459,82 @@ hero.g.scale.setScalar(1.2);
 scene.add(hero.g);
 const P = { x: 0, z: 7, fx: 0, fz: -1, speed: 5.4, inv: 0, ward: 0, block: 0, slashT: 0, slashCd: 0, castT: 0, moving: 0, chrono: 0 };
 let enemies = [], shots = [], bolts = [], zones = [], allies = [];
+// ---------- what your shield looks like ----------
+// Every defence card shows its own thing around you, for as long as it works:
+// Fortress = four walls, one falls with every quarter of the Block lost; Mirror Ward = turning mirrors;
+// Spiked Ward = spikes; Mana Shell = MP crystals. The bubble takes the card's colour (Guard = bone white).
+const shell = (() => {
+  const g = new THREE.Group(), part = () => { const p = new THREE.Group(); g.add(p); return p; };
+  const walls = part(), mirrors = part(), spikes = part(), gems = part(), mats = [];
+  const stone = toon(0x4f86cf), rim = new THREE.MeshBasicMaterial({ color: 0xcfe6ff });
+  for (let i = 0; i < 4; i++) {
+    const w = new THREE.Group(), a = i * Math.PI / 2 + Math.PI / 4; w.position.set(Math.sin(a) * 1.35, 0, Math.cos(a) * 1.35); w.rotation.y = a;
+    const slab = M(G.box, stone, 0, 0.45, 0, 0.04); slab.scale.set(1.35, 0.9, 0.2); w.add(slab);
+    for (const x of [-0.45, 0.45]) { const c = M(G.box, stone, x, 1, 0, 0.04); c.scale.set(0.4, 0.25, 0.2); w.add(c); }
+    const line = new THREE.Mesh(G.box, rim); line.scale.set(1, 0.09, 0.22); line.position.y = 0.6; w.add(line);
+    w.userData.up = 0; walls.add(w);
+  }
+  const glass = new THREE.MeshBasicMaterial({ color: 0xcfe6ff, transparent: true, opacity: 0.85, depthWrite: false }), frame = new THREE.MeshBasicMaterial({ color: 0x3d97f0 }), shine = add(0xffffff, 0.9);
+  for (let i = 0; i < 4; i++) {
+    const m = new THREE.Group();
+    const f = new THREE.Mesh(G.oct, frame), p = new THREE.Mesh(G.oct, glass), s = new THREE.Mesh(G.box, shine);
+    f.scale.set(0.56, 0.9, 0.03); p.scale.set(0.43, 0.72, 0.07); s.scale.set(0.09, 0.6, 0.16); s.rotation.z = -0.45; m.add(f, p, s); mirrors.add(m);
+  }
+  const spike = toon(0x3d97f0);
+  for (let i = 0; i < 9; i++) {
+    const o = new THREE.Group(), c = M(G.cone, spike, 0, 0.35, 0.95, 0.03); c.scale.set(0.16, 0.75, 0.16); c.rotation.x = Math.PI / 2 - 0.45; o.rotation.y = i / 9 * Math.PI * 2; o.add(c); spikes.add(o);
+  }
+  const gem = new THREE.MeshBasicMaterial({ color: 0xf3e2d3 });
+  for (let i = 0; i < 4; i++) { const a = i / 2 * Math.PI, o = M(G.oct, gem, Math.sin(a) * 1.25, 0.9, Math.cos(a) * 1.25, 0.05); o.scale.set(0.24, 0.4, 0.24); gems.add(o); }
+  g.visible = false; scene.add(g);
+  return { g, walls, mirrors, spikes, gems, col: '#f0e6e2', flash: 0, turn: 0, angle: 0, stab: 0, rise: 1, shown: '' };
+})();
+function updateShell(dt, t) {
+  const up = P.ward > 0 && P.block > 0, m = P.wardMods, s = shell, b = hero.wardMesh;
+  s.flash = Math.max(0, s.flash - dt * 4); s.turn = Math.max(0, s.turn - dt * 2.5); s.stab = Math.max(0, s.stab - dt * 5); s.rise = Math.min(1, s.rise + dt * 5);
+  b.visible = up;
+  if (up) { b.material.color.set(s.col); b.material.opacity = 0.16 + Math.sin(t * 10) * 0.04 + s.flash * 0.45 + (P.ward < 1 ? Math.sin(t * 30) * 0.1 : 0); b.scale.setScalar(1.1 + s.flash * 0.12); }
+  s.g.visible = true; s.g.position.set(P.x, 0, P.z);
+  s.walls.visible = !!P.fort && up;
+  if (s.walls.visible) {
+    const left = Math.ceil(4 * P.block / (P.fortMax || 1) - 1e-6);
+    s.walls.children.forEach((w, i) => {
+      const on = i < left;
+      if (!on && w.visible && s.shown === 'fort') { emit(P.x + w.position.x, 0.6, P.z + w.position.z, { n: 18, color: '#8fb9ea', speed: 4, up: 4, life: 0.6, size: 0.35 }); sfx('wall'); }
+      w.visible = on; w.position.y = -1.1 * (1 - s.rise);
+    });
+    s.shown = 'fort';
+  } else s.shown = '';
+  s.mirrors.visible = P.mirrorT > 0 && (P.mirrorT > 1 || Math.sin(t * 30) > -0.3); 
+  if (s.mirrors.visible) { // they circle you and always show their face, so they stay readable on a small screen
+    s.angle += dt * (1.5 + s.turn * 14);
+    s.mirrors.children.forEach((c, i) => { const a = s.angle + i * Math.PI / 2, r = 1.45 + s.turn * 0.3; c.position.set(Math.sin(a) * r, 0.8, Math.cos(a) * r); c.quaternion.copy(camera.quaternion); c.scale.setScalar(1 + s.turn * 0.25); });
+  }
+  s.spikes.visible = up && !!m?.thorns; s.spikes.rotation.y += dt * 0.6; s.spikes.scale.setScalar(1 + s.stab * 0.7);
+  s.gems.visible = up && !!m?.shell; s.gems.rotation.y -= dt * 2.2;
+}
+// Your Block takes a hit: the side facing the attacker lights up.
+function shellHit(soak) {
+  const e = attacker(), dx = e ? e.x - P.x : P.fx, dz = e ? e.z - P.z : P.fz, d = Math.hypot(dx, dz) || 1, x = P.x + dx / d * 0.9, z = P.z + dz / d * 0.9;
+  shell.flash = 1; sfx('block'); shake(0.1, 0.12);
+  sprite('glow', x, 1, z, 2.2, { color: shell.col, grow: 0.4, life: 0.22, alpha: 0.9 });
+  emit(x, 0.9, z, { n: 14, color: shell.col, speed: 5, up: 2, life: 0.35, size: 0.28 });
+  num(P.x, 2, P.z, `Blocked ${soak}`, shell.col, 22);
+}
+const shards = (col, speed = 5) => emit(P.x, 0.9, P.z, { n: 34, color: col, speed, up: 4, life: 0.65, size: 0.4, spread: 0.6 });
+function domeFx(r, col, life = 0.4) {
+  const m = new THREE.Mesh(G.sph, add(col, 0.45)); m.position.set(P.x, 0.3, P.z);
+  addFx(m, life, (o, k) => { o.scale.setScalar(r * (0.2 + 0.8 * (1 - (1 - k) ** 3))); o.material.opacity = 0.45 * (1 - k); });
+}
+function repulseWave(dmg) {
+  const [cx, cz] = [P.x, P.z];
+  sfx('gust'); shake(0.3, 0.25); domeFx(5, '#3d97f0'); ringFx(cx, cz, 5, '#3d97f0', 0.5); setTimeout(() => { if (state === 'room') ringFx(cx, cz, 5, '#cfe6ff', 0.4); }, 90);
+  shots = shots.filter(b => {
+    const dx = b.x - cx, dz = b.z - cz, d = Math.hypot(dx, dz) || 1; if (d > 5) return true;
+    scene.remove(b.mesh); sprite('arc', b.x + dx / d, 0.8, b.z + dz / d, 1.4, { flat: true, rot: Math.atan2(dz, dx), color: FX_LOOK.arcane.tint, life: 0.3 }); emit(b.x, 0.8, b.z, { n: 6, color: '#ff9989', speed: 4, life: 0.3, size: 0.2 }); return false;
+  });
+  for (const e of within(cx, cz, 5)) { const dx = e.x - cx, dz = e.z - cz, d = Math.hypot(dx, dz) || 1; hurtEnemy(e, dmg, '#3d97f0', dx / d * 26, dz / d * 26); }
+}
 
 function spawnEnemy(type, x, z) {
   const def = ENEMIES[type]; ({ x, z } = freeSpot(x, z, def.r)); // never inside a pillar or crate
@@ -1379,7 +1542,7 @@ function spawnEnemy(type, x, z) {
   const model = BOSS_MODELS[type] ? BOSS_MODELS[type]() : ROSTER_MODELS[type] ? ROSTER_MODELS[type]() : type === 'slime' ? makeSlime(run.floor >= 4 ? 0xfe7a68 : 0x00d6c7) : type === 'imp' ? makeImp() : type === 'wisp' ? makeWisp() : type === 'shield' ? makeKnight(true) : type === 'knight' ? makeKnight() : makeWitch();
   model.g.position.set(x, 0, z);
   scene.add(model.g);
-  const hp = Math.round(def.hp * (def.boss || type === 'shade' ? 1 : scale));
+  const hp = Math.round(def.hp * (def.boss ? BOSS_HP : type === 'shade' ? 1 : scale));
   const e = { type, def, model, x, z, vx: 0, vz: 0, hp, maxHp: hp, r: def.r, t: rand(0, 2), cd: rand(1, 2.2), state: 'move', st: 0, frozen: 0, slow: 0, flash: 0, dmg: Math.round(def.dmg * (def.boss ? 1 : 1 + run.floor * 0.04)), barY: { slime: 1.2, imp: 1.6, knight: 2.4, witch: 0, wisp: 2.5, shield: 1.8 }[type], face: 0, slowT: 0, burn: 0, burnTick: 0 };
   if (def.barY != null) e.barY = def.barY;
   if (room?.kind !== 'boss' && TURN_REACH[type] && e.dmg) e.dmg += VOLLEY.dmg; // fewer attacks, so each one hurts more
@@ -1402,9 +1565,13 @@ let pending = [];
 
 function encounter(kind, row) {
   if (kind === 'boss') return [[bossId()]];
-  if (kind === 'elite') return rosterElite(row);
+  if (kind === 'mini') return keeperWaves(row);
+  if (kind === 'elite') return rosterElite(depth(row));
   if (row === 0) return run.tutorial ? [['slime', 'slime'], ['slime', 'slime', 'imp']] : [['slime', 'slime', 'slime'], ['slime', 'imp']];
-  return rosterWaves(row);
+  if (!TEST_ON) return rosterWaves(row);
+  // the longer way stays brisk: every third fight or so is a quick one, a single bigger wave
+  const waves = rosterWaves(depth(row)); if (Math.random() > 0.35 || run.test) return waves;
+  return [[...waves[0], waves[1][0]]];
 }
 
 // The free spot nearest to (x, z) for something of radius r: not inside a pillar or crate, not in a wall.
@@ -1462,6 +1629,7 @@ function hurtEnemy(e, dmg, color = '#fff', kx = 0, kz = 0, tag = '') {
       if ((Math.sin(e.face) * ax + Math.cos(e.face) * az) / d > 0.3) { num(e.x, 2, e.z, 'Blocked', '#7fb9fd'); emit(e.x + ax / d * 0.6, 0.9, e.z + az / d * 0.6, { n: 8, color: '#ddd3d0', speed: 3, life: 0.25, size: 0.2 }); return false; }
     }
   }
+  if (hitTok) { hitAgain(e, dmg, color, tag); jumpOn(e, dmg, tag); }
   const pre = rosterPreHurt(e, dmg, color, tag); if (pre === false) return false; dmg = pre;
   const spellZap = tag === 'zap!'; if (spellZap) tag = 'zap';
   if (tag === 'zap' && linked('chillshock') && (e.frozen > 0 || e.slowT > 0)) dmg *= 2;
@@ -1500,12 +1668,12 @@ function killEnemy(e) {
 function hurtPlayer(d, big = false) {
   if (state !== 'room' || (P.inv > 0 && !big)) return false;
   if (P.overT > 0) d = Math.round(d * 1.25);
+  if (P.mirrorT > 0) { mirrorBack(d, P.x, P.z, big); P.inv = Math.max(P.inv, 0.75); return false; }
   if (P.ward > 0 && P.block > 0) {
     const soak = Math.min(Math.ceil(P.block), d); P.block = Math.max(0, P.block - soak); d -= soak;
     onBlockHit(soak);
-    emit(P.x, 0.8, P.z, { n: 8, color: '#3d97f0', speed: 4, life: 0.3 });
-    num(P.x, 2, P.z, `Blocked ${soak}`, '#3d97f0');
-    if (P.block <= 0) { P.ward = 0; ringFx(P.x, P.z, 1.6, '#3d97f0', 0.3); }
+    shellHit(soak);
+    if (P.block <= 0) { P.ward = 0; ringFx(P.x, P.z, 2.4, shell.col, 0.4); shards(shell.col); sfx('shatter'); }
     P.inv = Math.max(P.inv, 0.75); // same grace period as an HP hit, so block isn't stripped by hits in a row
     if (d <= 0) { hud(); return false; }
   }
@@ -1581,7 +1749,7 @@ function fireMesh(scale) {
 function launchFire(dx, dz, s, target, o = {}) {
   const sx = (o.x ?? P.x) + dx * 0.8, sz = (o.z ?? P.z) + dz * 0.8;
   const mesh = fireMesh(o.scale || 0.28); mesh.position.set(sx, 1, sz); mesh.visible = false; scene.add(mesh);
-  const b = { kind: 'fire', mesh, x: sx, z: sz, vx: dx * s.speed, vz: dz * s.speed, target, off: target ? (p => p ? { x: p.x - target.x, z: p.z - target.z } : { x: 0, z: 0 })(aimPoint(target, sx - dx * 0.8, sz - dz * 0.8)) : null, life: 2, s, frost: o.frost, bounce: o.bounce || 0, burn: o.burn, tok: o.tok, hitSet: o.hitSet || new Set() };
+  const b = { kind: 'fire', mesh, x: sx, z: sz, vx: dx * s.speed, vz: dz * s.speed, target, off: target ? (p => p ? { x: p.x - target.x, z: p.z - target.z } : { x: 0, z: 0 })(aimPoint(target, sx - dx * 0.8, sz - dz * 0.8)) : null, life: 2, s, frost: o.frost, bounce: o.bounce || 0, burn: o.burn, tok: o.tok || hitTok, hitSet: o.hitSet || new Set() };
   bolts.push(b);
   const l = lookOf(o.frost ? 'ice' : 'fire');
   sprite(l.fly, sx, 1, sz, 1 + (o.scale || 0.28) * 4, { flat: true, color: l.tint, hold: q => { q.x = b.x; q.z = b.z; q.rot = Math.atan2(b.vz, b.vx); return bolts.includes(b); } });
@@ -1596,7 +1764,7 @@ function explodeFire(x, z, s, hit, o = {}) {
     if (e.dead) continue;
     const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz) || 1;
     if (d < s.splash + e.r && (e === hit || aimPoint(e, x, z))) { // a pillar shields whoever is behind it
-      hurtEnemy(e, e === hit ? s.dmg : s.dmg * 0.6, '#f26419', dx / d * 6, dz / d * 6, 'fire');
+      asCast(o.tok, () => hurtEnemy(e, e === hit ? s.dmg : s.dmg * 0.6, '#f26419', dx / d * 6, dz / d * 6, 'fire'));
       if (o.frost) { e.frozen = Math.max(e.frozen, e.def.boss ? 0.6 : 1.5); crack(e); }
       if (o.burn) ignite(e, typeof o.burn === 'number' ? o.burn : 3, o.tok);
     }
@@ -1620,8 +1788,7 @@ function meteorAt(tx, tz, s, delay) {
   const glowM = new THREE.Mesh(G.sphLo, add(0xfe794a, 0.5)); glowM.scale.setScalar(1.6); rock.add(glowM);
   rock.scale.setScalar(0.9);
   addFx(rock, delay / 1000, (o, k) => { o.position.set(tx + 5 * (1 - k), 16 * (1 - k) + 0.5, tz - 6 * (1 - k)); o.rotation.x += 0.2; emit(o.position.x, o.position.y, o.position.z, { n: 3, color: '#f26419', speed: 1, life: 0.4, size: 0.6, grav: 0 }); });
-  setTimeout(() => {
-    if (state !== 'room') return;
+  castLater(() => {
     sfx('boom'); shake(0.5, 0.45);
     ringFx(tx, tz, s.radius * 1.2, '#ffaf94', 0.6); discFx(tx, tz, s.radius, '#fe6a33', 0.4, 0.5);
     sprite('fireHit', tx, 0.3, tz, s.radius * 2.3, { flat: true, color: FX_LOOK.fire.tint, grow: 0.4, life: 0.5, rot: rand(0, 6.28) });
@@ -1668,7 +1835,196 @@ function rodZap(a, free) {
   if (!free) sfx('zap');
 }
 const GRADE_POWER = { rough: 0.5, good: 1, perfect: 1.5 };
-function cast(name, grade = 'good', lvl) {
+// Casts a card once more without MP or a drawing: for circles. pow: share of its normal power.
+function castAgain(name, lvl, pow, delay, word) {
+  const again = !word.startsWith(SPELLS[name].name); // the same drawing again goes the same way; a torn card aims by itself
+  const from = room, x = P.fx, z = P.fz;
+  setTimeout(() => {
+    if (state !== 'room' || room !== from) return;
+    const was = [P.fx, P.fz, P.freeCast, drawMeta, lastCast];
+    drawMeta = null; P.freeCast = 1; if (again) [P.fx, P.fz] = [x, z];
+    cast(name, 'good', lvl, pow);
+    [P.fx, P.fz, P.freeCast, drawMeta, lastCast] = was;
+    num(P.x, 2.8, P.z, word, SPELLS[name].color, 26, 1); hud();
+  }, delay);
+}
+// ---------- magic circles ----------
+const circleOn = id => P.circles?.find(c => c.id === id);
+const oneStroke = name => { const g = SPELLS[name].tier >= 0 && hasGlyph(name) && canonical(name); return !!g && g.length === 1; };
+// The picture: two rings with ticks, and the circle's own sign three times between them and once in the middle.
+const circleTex = {};
+function circlePic(id) {
+  if (circleTex[id]) return circleTex[id];
+  const cv = document.createElement('canvas'), S = cv.width = cv.height = 512, g = cv.getContext('2d'), c = S / 2;
+  g.strokeStyle = g.fillStyle = CIRCLES[id].color; g.lineCap = 'butt'; g.lineJoin = 'miter';
+  g.shadowColor = CIRCLES[id].color; g.shadowBlur = 14;
+  const ring = (r, w) => { g.lineWidth = w; g.beginPath(); g.arc(c, c, r, 0, 7); g.stroke(); };
+  ring(238, 9); ring(172, 6);
+  for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r = i % 2 ? 224 : 214; g.lineWidth = 5; g.beginPath(); g.moveTo(c + Math.cos(a) * 236, c + Math.sin(a) * 236); g.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r); g.stroke(); }
+  const sign = canonical(id).at(-1), mid = sign.reduce((m, p) => [m[0] + p[0] / sign.length, m[1] + p[1] / sign.length], [0, 0]), wide = Math.max(...sign.map(p => Math.hypot(p[0] - mid[0], p[1] - mid[1])));
+  const put = (x, y, size, turn, w) => { g.save(); g.translate(x, y); g.rotate(turn); g.lineWidth = w; g.beginPath(); sign.forEach((p, i) => g[i ? 'lineTo' : 'moveTo']((p[0] - mid[0]) / wide * size, (p[1] - mid[1]) / wide * size)); g.stroke(); g.restore(); };
+  put(c, c, id === 'strokecircle' ? 172 : 150, 0, 7);
+  for (let i = 0; i < 3; i++) { const a = -Math.PI / 2 + i * Math.PI * 2 / 3; g.save(); g.shadowBlur = 0; g.globalCompositeOperation = 'destination-out'; g.beginPath(); g.arc(c + Math.cos(a) * 205, c + Math.sin(a) * 205, 30, 0, 7); g.fill(); g.restore(); put(c + Math.cos(a) * 205, c + Math.sin(a) * 205, 24, a + Math.PI / 2, 8); }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  return circleTex[id] = t;
+}
+function layCircle(id, s) {
+  P.circles ||= [];
+  const col = CIRCLES[id].color, old = circleOn(id);
+  sfx('ward'); shake(0.35, 0.4); ringFx(P.x, P.z, 7, col, 0.7); discFx(P.x, P.z, 2.6, col, 0.6, 0.5);
+  emit(P.x, 0.3, P.z, { n: 50, color: col, speed: 3, up: 7, life: 0.9, size: 0.4 });
+  num(P.x, 3.4, P.z, `${CIRCLES[id].name}${old ? ` x${old.n + 1}` : ''}`, col, 32, 1.6);
+  if (old) { old.n++; for (const k in s) old.s[k] += s[k]; old.t = 0; old.pulse = 1; return; } // a second copy makes the same circle stronger
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: circlePic(id), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  mesh.rotation.x = -Math.PI / 2; mesh.renderOrder = 1; scene.add(mesh);
+  P.circles.push({ id, n: 1, s: { ...s }, mesh, t: 0, pulse: 1 });
+}
+function clearCircles() { for (const c of P.circles || []) { scene.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose(); } P.circles = []; }
+// They stay under your feet, one inside the other, and flash whenever their rule works.
+function tickCircles(dt) {
+  (P.circles || []).forEach((c, i) => {
+    c.t += dt; c.pulse = Math.max(0, c.pulse - dt * 2);
+    const land = 1 - Math.min(1, c.t / 0.35), size = (1.6 + i * 0.85) * (1 + land * 1.2 + c.pulse * 0.16);
+    c.mesh.position.set(P.x, 0.07 + i * 0.01, P.z); c.mesh.scale.setScalar(size);
+    c.mesh.rotation.z = c.t * (i % 2 ? -0.25 : 0.35) * c.n; c.mesh.material.opacity = (0.6 + c.pulse * 0.4) * (1 - land * 0.6);
+  });
+}
+const circleFlash = c => { c.pulse = 1; };
+// ---------- traits of Lightning, Arcane and Nature ----------
+// They grow within one fight like Heat and Cracks, but work on the spells of every element.
+// Lightning: each Lightning cast gives 1 Charge; every 3, any spell jumps once more to a nearby enemy (or back to a lone one).
+// Arcane: every 4th cast is repeated for free; Arcane casts shorten that to every 3rd, then every 2nd.
+// Nature: with a Nature card in your deck a sapling walks beside you from the start. It can't attack yet: every 2 Nature casts
+// give it 1 attack. Then it attacks by itself with the element you cast last.
+const CHARGE_STEP = 3, JUMP_POW = 0.5, JUMP_RANGE = 7, BEAT_AT = [4, 9], TREE_STEP = 2, TREE_CD = 3.2;
+const elsOf = name => { const sp = SPELLS[name]; return sp.pair ? sp.pair.split('+') : sp.el && sp.el !== 'neutral' ? [sp.el] : []; };
+const jumps = () => Math.floor((P.charge || 0) / CHARGE_STEP);
+const beatGap = () => 4 - BEAT_AT.filter(n => (P.arc || 0) >= n).length;
+const treeDmg = () => Math.floor((P.tree?.n || 0) / TREE_STEP);
+function traitCast(name) { // every cast, repeats too
+  const els = elsOf(name);
+  if (els.includes('lightning')) {
+    const was = jumps(); P.charge = (P.charge || 0) + 1;
+    emit(P.x, 0.6, P.z, { n: 10, color: '#d9fffa', speed: 4, up: 2, life: 0.35 });
+    if (jumps() > was) { num(P.x, 3, P.z, was ? `${jumps()} jumps` : 'Spells jump!', '#d9fffa', 34, 1.4); sfx('zap'); ringFx(P.x, P.z, 2.6, '#d9fffa', 0.5); }
+  }
+  if (els.includes('nature')) growTree();
+  if (P.tree) { const el = els.find(x => x !== 'nature') || els[0]; if (el && P.tree.el !== el) treeElement(el); }
+}
+// The first hit of a cast on anybody jumps on, half as strong, and takes the cast's Burn or Slow and Crack to the next enemy.
+function jumpOn(e, dmg, tag) {
+  const tok = hitTok, n = jumps(); if (!n || tok.jumped || !tok.el || !(dmg > 0) || ['melee', 'burn', 'break', 'reflect'].includes(tag)) return;
+  tok.jumped = true;
+  const hit = Math.max(1, dmg * JUMP_POW), from = room; let at = e;
+  for (let i = 1; i <= n; i++) setTimeout(() => {
+    if (state !== 'room' || room !== from) return;
+    const to = nearestEnemy(at.x, at.z, JUMP_RANGE, new Set([at])) || (at.dead ? null : at); if (!to) return;
+    const a = to === at ? new THREE.Vector3(at.x + rand(-1, 1), 3.2, at.z) : new THREE.Vector3(at.x, 0.9, at.z); // a lone enemy is hit again from above
+    boltFx(jagged(a, new THREE.Vector3(to.x, 0.8, to.z), 5, 0.35), '#d9fffa', 0.16, 0.42); sfx('zap'); ringFx(to.x, to.z, 1.3 + to.r, '#d9fffa', 0.35);
+    if (i === 1) num(to.x, 3, to.z, 'Jump!', '#d9fffa', 28, 1); orbFlash = 1;
+    const other = to !== e; at = to;
+    hurtEnemy(to, hit, '#d9fffa', 0, 0, 'zap');
+    if (!other || to.dead) return;
+    if (tok.el.includes('fire')) ignite(to, 2);
+    if (tok.el.includes('ice')) { chill(to, 1.5); crack(to); }
+  }, 130 * i);
+}
+// Counts the cards you cast yourself. The one that fills the ring is cast again.
+function beatCast(name, lvl, twins) {
+  if (elsOf(name).includes('arcane')) {
+    const was = P.arc ? beatGap() : 0; P.arc = (P.arc || 0) + 1;
+    if (was && beatGap() < was) { num(P.x, 3, P.z, `Every ${beatGap() === 2 ? '2nd' : '3rd'} spell repeats`, '#7db9f5', 30, 1.5); ringFx(P.x, P.z, 2.6, '#3d97f0', 0.5); sfx('ward'); }
+  }
+  if (!P.arc || NO_TEAR.includes(name)) return;
+  P.beat = (P.beat || 0) + 1; if (P.beat < beatGap()) return;
+  P.beat = 0; castAgain(name, lvl, 1, 320 * (twins + 1), 'Again!');
+}
+const TREE_COL = { nature: '#c4855f', fire: '#ff6e19', ice: '#22cfd6', lightning: '#d9fffa', arcane: '#3d97f0' };
+// Its leaves are never brown: brown layers with eyes looked like something else. Blossom pink until another element colours them.
+const LEAF_COL = { ...TREE_COL, nature: '#ffb3aa' };
+const deckHas = el => !!run?.deck.some(c => elsOf(cBase(c)).includes(el));
+function plantTree() {
+  const g = new THREE.Group(), wood = toon(0x5d372a), leaf = toon(0xffb3aa, { emissive: 0xffb3aa, emissiveIntensity: 0.2 }), crown = new THREE.Group(), sprout = new THREE.Group();
+  const limb = (to, x, y, len, w, lean) => { const l = M(G.cyl, wood, x, y, 0, 0.03); l.scale.set(w, len, w); l.rotation.z = lean; to.add(l); };
+  limb(g, 0, 0.5, 1, 0.13, 0); limb(crown, -0.27, 1.15, 0.7, 0.08, 0.8); limb(crown, 0.27, 1.15, 0.7, 0.08, -0.8);
+  for (const [x, y, z, k] of [[-0.6, 1.6, 0, 0.42], [0.6, 1.6, 0, 0.42], [0, 2, -0.05, 0.56], [0, 1.65, 0.3, 0.4]]) { const l = M(G.sphLo, leaf, x, y, z, 0.04); l.scale.set(k, k * 0.85, k); crown.add(l); } // round clumps on a forked trunk
+  for (const sd of [-1, 1]) { const l = M(G.sphLo, leaf, sd * 0.34, 1.2, 0, 0.04); l.scale.set(0.38, 0.12, 0.2); l.rotation.z = sd * 0.55; sprout.add(l); } // two leaves on a stem: not grown yet
+  g.add(crown, sprout, blob(0.9)); scene.add(g);
+  P.tree = { n: 0, g, crown, sprout, leaf, x: P.x - 2.3, z: P.z - 1.2, cd: 1.2, t: 0, pop: 0, size: 0.7, face: 0, el: '' };
+  Object.assign(P.tree, freeSpot(P.tree.x, P.tree.z, 0.4));
+}
+function growTree() {
+  if (!P.tree) plantTree();
+  const T = P.tree, was = treeDmg(); T.n++; T.pop = 1;
+  emit(T.x, 0.8, T.z, { n: 18, color: LEAF_COL.nature, speed: 3, up: 4, life: 0.6 });
+  if (treeDmg() > was) { num(T.x, 2.8, T.z, was ? 'Tree +1' : 'Tree attacks!', '#ffb3aa', 34, 1.4); ringFx(T.x, T.z, 2, LEAF_COL.nature, 0.5); sfx('ward'); if (!was) T.cd = 0.5; }
+}
+function treeElement(el) {
+  const T = P.tree; T.el = el; T.leaf.color.set(LEAF_COL[el]); T.leaf.emissive?.set(LEAF_COL[el]); T.pop = Math.max(T.pop, 0.6);
+  emit(T.x, 1.4, T.z, { n: 14, color: LEAF_COL[el], speed: 3, up: 2, life: 0.5 });
+}
+function tickTree(dt) {
+  const T = P.tree; if (!T) return;
+  T.t += dt; T.cd -= dt; T.pop = Math.max(0, T.pop - dt * 2.5);
+  const side = P.fx > 0.3 ? -1 : P.fx < -0.3 ? 1 : T.x < P.x ? -1 : 1, dx = P.x + side * 2.3 - T.x, dz = P.z - 1.2 - T.z, d = Math.hypot(dx, dz), walk = d > 0.5;
+  if (walk) { const v = Math.min(9, d * 3.2); T.x += dx / d * v * dt; T.z += dz / d * v * dt; }
+  collide(T, 0.35);
+  const foe = nearestSeen(T.x, T.z, 10);
+  if (foe) T.face = Math.atan2(foe.x - T.x, foe.z - T.z);
+  T.crown.visible = treeDmg() > 0; T.sprout.visible = !T.crown.visible;
+  T.size += (0.82 + Math.min(T.n, 15) * 0.045 - T.size) * Math.min(1, dt * 6);
+  T.g.position.set(T.x, walk ? Math.abs(Math.sin(T.t * 11)) * 0.16 : 0, T.z); T.g.rotation.y = T.face; T.g.rotation.z = walk ? Math.sin(T.t * 11) * 0.1 : 0;
+  T.g.scale.setScalar(T.size * (1 + T.pop * 0.35)); T.crown.rotation.x = T.cd > TREE_CD - 0.25 ? 0.5 : Math.sin(T.t * 2) * 0.05;
+  if (T.cd <= 0 && foe && treeDmg() > 0) { T.cd = TREE_CD; treeHit(foe); }
+}
+function treeHit(e) {
+  const T = P.tree, el = T.el || 'nature', col = TREE_COL[el], dmg = treeDmg(), y = 1.35 * T.size;
+  const shoot = () => { boltFx([new THREE.Vector3(T.x, y, T.z), new THREE.Vector3(e.x, 0.9, e.z)], col, 0.07, 0.25); if (el === 'lightning') sfx('zap'); else sfx(el === 'fire' ? 'fire' : el === 'ice' ? 'ice' : 'hit'); };
+  const hit = d => asCast({ el: [el] }, () => hurtEnemy(e, d, col, 0, 0, el === 'fire' ? 'fire' : el === 'lightning' ? 'zap' : ''));
+  emit(T.x, y, T.z, { n: 10, color: col, speed: 3, up: 1, life: 0.4 }); shoot(); hit(dmg);
+  if (el === 'arcane') setTimeout(() => { if (state === 'room' && P.tree === T && !e.dead) { shoot(); hit(Math.max(1, dmg / 2)); } }, 220);
+  if (el === 'lightning') { const o = nearestEnemy(e.x, e.z, JUMP_RANGE, new Set([e])); if (o) { boltFx(jagged(new THREE.Vector3(e.x, 0.9, e.z), new THREE.Vector3(o.x, 0.8, o.z), 5, 0.3), col, 0.06, 0.22); hurtEnemy(o, dmg, col, 0, 0, 'zap'); } }
+  if (e.dead) return;
+  if (el === 'fire') ignite(e, 3);
+  if (el === 'ice') { chill(e, 1.5); crack(e); }
+  if (el === 'nature') root(e, 0.8);
+}
+// Lightning you hold: one bolt circles you for every jump your spells make. They flash when a spell jumps.
+const orbs = [], ORBS = 4; let orbFlash = 0, orbT = 0;
+function tickOrbs(dt) {
+  const n = state === 'room' ? Math.min(jumps(), ORBS) : 0; orbT += dt; orbFlash = Math.max(0, orbFlash - dt * 3);
+  if (n && !orbs.length) {
+    const sh = new THREE.Shape([[25, 1], [7, 22], [17, 23], [12, 39], [34, 15], [23, 15]].map(([x, y]) => new THREE.Vector2((x - 20) / 40, (20 - y) / 40)));
+    const geo = new THREE.ShapeGeometry(sh), lit = new THREE.MeshBasicMaterial({ color: 0xd9fffa, side: THREE.DoubleSide }), dark = new THREE.MeshBasicMaterial({ color: 0x1f4643, side: THREE.DoubleSide });
+    for (let i = 0; i < ORBS; i++) { const g = new THREE.Group(), back = new THREE.Mesh(geo, dark), front = new THREE.Mesh(geo, lit); back.scale.setScalar(1.35); back.position.z = -0.02; g.add(back, front); scene.add(g); orbs.push(g); }
+  }
+  orbs.forEach((o, i) => {
+    o.visible = i < n; if (i >= n) return;
+    const a = orbT * 2.4 + i / n * Math.PI * 2; o.position.set(P.x + Math.sin(a) * 1.05, 1.75, P.z + Math.cos(a) * 1.05); o.quaternion.copy(camera.quaternion); o.scale.setScalar(0.85 + orbFlash * 0.5);
+    if (Math.random() < 0.12) emit(o.position.x, 1.7, o.position.z, { n: 1, color: '#d9fffa', speed: 1.5, up: 0.5, life: 0.25, size: 0.2 });
+  });
+}
+function clearTraits() { if (P.tree) scene.remove(P.tree.g); P.tree = null; P.arc = P.beat = 0; for (const o of orbs) o.visible = false; orbFlash = 0; }
+// Tearing Circle: these cards only make sense when you play them yourself.
+const NO_TEAR = [...ONCE, 'hex', 'shuffle', 'quick', 'blink'];
+function tearCasts(worn) {
+  const c = circleOn('tearcircle'); if (!c) return;
+  worn.filter(w => !NO_TEAR.includes(w.name)).forEach((w, i) => { setTimeout(() => circleFlash(c), 380 + i * 260); castAgain(w.name, w.up ? 2 : 1, c.s.pow, 380 + i * 260, `${SPELLS[w.name].name}!`); });
+}
+// One-Line Circle: the first hit of a cast on each enemy lands a second time. hitTok: the cast whose damage is landing now.
+let hitTok = null;
+const asCast = (tok, fn) => { const was = hitTok; hitTok = tok; try { return fn(); } finally { hitTok = was; } };
+// A part of a cast that lands later still counts as that cast.
+function castLater(fn, ms) {
+  const tok = castTok, from = room;
+  setTimeout(() => { if (state !== 'room' || room !== from) return; const was = castTok; castTok = tok; try { asCast(tok, fn); } finally { castTok = was; } }, ms);
+}
+function hitAgain(e, dmg, color, tag) {
+  const tok = hitTok; if (!tok?.again || !(dmg > 0) || tok.again.has(e)) return;
+  tok.again.add(e); const c = circleOn('strokecircle'); if (!c) return;
+  for (let i = 1; i <= c.n; i++) setTimeout(() => { if (state !== 'room' || e.dead) return; circleFlash(c); emit(e.x, 1, e.z, { n: 8, color: CIRCLES.strokecircle.color, speed: 4, life: 0.3 }); hurtEnemy(e, dmg + (c.s.dmg || 0), color, 0, 0, tag); }, 170 * i);
+}
+function cast(name, grade = 'good', lvl, again = 0) { // again: the power of a repeat by a circle, 0 for a normal cast
   const sp = SPELLS[name];
   const mod = drawMod(name); lastMod = mod;
   let cost = sp.cost && Math.max(1, Math.round(sp.cost * mod.cost));
@@ -1677,15 +2033,15 @@ function cast(name, grade = 'good', lvl) {
   if (P.freeCast > 0) cost = 0;
   if (wholeMp() < cost) { padMsg('Not enough MP', 'MP refills over time, faster when you slash enemies', '#f3e2d3'); sfx('fail'); return false; }
   run.mp = run.test?.mp ? run.maxMp : Math.max(0, run.mp - cost); P.castT = 1; sfx('cast'); hud();
-  castTok = {};
+  castTok = { el: elsOf(name) }; if (circleOn('strokecircle') && oneStroke(name)) castTok.again = new Set();
   const s = { ...stats(name, lvl || 1) };
-  const power = (GRADE_POWER[grade] || 1) * mod.pow;
+  const power = again || (GRADE_POWER[grade] || 1) * mod.pow;
   if (s.dmg) s.dmg *= power;
   shapeStats(s, mod, sp);
   if (sp.el === 'ice') for (const k of ['freeze', 'time', 'root']) if (s[k]) s[k] *= mod.pow;
   if (mod.note) setTimeout(() => num(P.x, 3.2, P.z, mod.note, sp.color), 80);
   if (s.dmg && !sp.support) {
-    if (P.empower > 0) { s.dmg *= 1.6; P.empower--; num(P.x, 2.6, P.z, 'Empowered!', '#ffae93'); }
+    if (P.empower > 0 && !again) { s.dmg *= 1.6; P.empower--; num(P.x, 2.6, P.z, 'Empowered!', '#ffae93'); }
     if (P.overT > 0) s.dmg *= 2;
   }
   if (grade === 'perfect') { shake(0.15, 0.15); emit(P.x, 1.5, P.z, { n: 24, color: '#f2a59c', speed: 5, up: 4, life: 0.6 }); }
@@ -1699,6 +2055,7 @@ function cast(name, grade = 'good', lvl) {
   const plan = spellPlan(name, s, mod, pk), target = plan.target, [tdx, tdz] = aimDir(target);
   ringFx(P.x, P.z, 1.6, sp.color, 0.4); castSprite(sp.el || hitElement(sp.color), sp.color);
   emit(P.x, 1.6, P.z, { n: 14, color: sp.color, speed: 2, life: 0.5 });
+  const hitWas = hitTok; hitTok = castTok;
   if (name === 'fireball') {
     sfx('fire');
     const r = rune('fireball'), frost = pk === 'frost>fireball';
@@ -1740,7 +2097,7 @@ function cast(name, grade = 'good', lvl) {
   }
   if (name === 'ward') {
     sfx('ward');
-    P.ward = s.time; P.block = Math.round(s.block * power);
+    P.block = Math.max(P.ward > 0 ? P.block : 0, Math.round(s.block * power)); P.ward = Math.max(P.ward, s.time); // never less than what is already up
     // Perfect Block: Ward drawn in the last moment before a big attack lands.
     const nowT = performance.now() / 1000;
     let ready = false;
@@ -1767,8 +2124,7 @@ function cast(name, grade = 'good', lvl) {
     meteorAt(tx, tz, s, delay);
   }
   if (name === 'storm') {
-    for (let w = 0; w < s.waves; w++) setTimeout(() => {
-      if (state !== 'room') return;
+    for (let w = 0; w < s.waves; w++) castLater(() => {
       sfx('zap'); shake(0.15, 0.15);
       for (const e of enemies) if (!e.dead) {
         boltFx(jagged(new THREE.Vector3(e.x + rand(-1, 1), 12, e.z - 2), new THREE.Vector3(e.x, 0.3, e.z), 9, 0.7), '#d9fffa', 0.1, 0.25);
@@ -1779,7 +2135,7 @@ function cast(name, grade = 'good', lvl) {
   }
   if (name === 'blizzard') {
     sfx('ice');
-    zones.push({ kind: 'blizzard', glacier: pk === 'sentinel>blizzard', x: P.x, z: P.z, r: s.radius, t: 0, life: s.time, tick: 0, dmg: s.dmg, disc: discFx(P.x, P.z, s.radius, '#95e4da', s.time, 0.22) });
+    zones.push({ kind: 'blizzard', tok: castTok, glacier: pk === 'sentinel>blizzard', x: P.x, z: P.z, r: s.radius, t: 0, life: s.time, tick: 0, dmg: s.dmg, disc: discFx(P.x, P.z, s.radius, '#95e4da', s.time, 0.22) });
     ringFx(P.x, P.z, s.radius, '#cceae5', 0.6);
   }
   if (name === 'blink') {
@@ -1801,16 +2157,17 @@ function cast(name, grade = 'good', lvl) {
   }
   if (sp.support) supportEffect(name, s, grade);
   if (ECARDS[name]) { if (s.block) s.block = Math.round(s.block * power); ECARDS[name].fx(s, target, grade, plan); }
+  if (s.block) { shell.col = name === 'ward' ? '#f0e6e2' : sp.el === 'arcane' ? '#3d97f0' : sp.color; shell.flash = 1; }
+  hitTok = hitWas;
   if (sp.el === 'arcane' && s.block) placeSigil(P.x, P.z, 1 + (lvl > 1 ? 0.5 : 0)); // around you
-  if (sp.el === 'nature') growPlant(name);
-  if (sp.el === 'lightning' && name !== 'overload') P.charge = Math.min(5, (P.charge || 0) + 1);
+  traitCast(name);
   if (name === 'drain') {
     sfx('ward');
-    zones.push({ kind: 'drain', t: 0, life: s.time + (linked('soulbond') ? 2 : 0), tick: 0, s });
+    zones.push({ kind: 'drain', tok: castTok, t: 0, life: s.time + (linked('soulbond') ? 2 : 0), tick: 0, s });
   }
   if (name === 'gravity') {
     const { x: gx, z: gz } = plan.spots[0];
-    zones.push({ kind: 'gravity', x: gx, z: gz, r: s.radius, t: 0, life: s.time, tick: 0, s, disc: discFx(gx, gz, s.radius, '#990000', s.time, 0.35) });
+    zones.push({ kind: 'gravity', tok: castTok, x: gx, z: gz, r: s.radius, t: 0, life: s.time, tick: 0, s, disc: discFx(gx, gz, s.radius, '#990000', s.time, 0.35) });
     ringFx(gx, gz, s.radius, '#3d97f0', 0.6, 0.08, 1);
   }
   if (name === 'chrono') {
@@ -2048,6 +2405,34 @@ function emergencyWard(grade) {
 }
 // A recognized glyph only casts if that spell is a card in your hand.
 // ---------- looping effect previews on reward, shop and peek cards ----------
+// The defence cards: a red shot comes in, and each card answers in its own way.
+const between = (a, b, p) => [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p];
+const WARD_FILM = {
+  mirror({ k, ph, dot, line, hx, hy, foe, col }) {
+    const edge = between([hx, hy], foe, 0.36), a = ph(0.05, 0.4), b = ph(0.42, 0.68), h = ph(0.68, 0.95);
+    line([[edge[0] - 0.05, edge[1] - 0.11], [edge[0] + 0.07, edge[1] + 0.11]], b > 0 && b < 0.3 ? '#fff' : col, 0.04);
+    if (a < 1) dot(...between(foe, edge, a), 0.03, '#ff4a38'); else if (b < 1) dot(...between(edge, foe, b), 0.05, '#cfe6ff');
+    if (h > 0 && h < 1) dot(...foe, 0.05 + 0.1 * h, '#cfe6ff', 1 - h);
+  },
+  fortress({ k, ph, dot, line, hx, hy, foe, col }) {
+    const n = 1 + Math.floor(k * 3) % 3, p = (k * 3) % 1, w = 0.17, c = [[hx - w, hy - w], [hx + w, hy - w], [hx + w, hy + w], [hx - w, hy + w]], edge = between([hx, hy], foe, 0.36);
+    c.forEach((q, i) => line([q, c[(i + 1) % 4]], i === 1 && p > 0.6 ? '#fff' : col, 0.05, 1)); if (p < 0.6) dot(...between(foe, edge, p / 0.6), 0.03, '#ff4a38'); else dot(...edge, 0.05 * (1 - p) * 2, '#ff9989', 1 - p);
+  },
+  spiked({ ph, dot, line, hx, hy, foe, col }) {
+    const a = ph(0.05, 0.4), out = ph(0.4, 0.55) * (1 - ph(0.7, 0.9)), edge = between([hx, hy], foe, 0.3);
+    for (let i = 0; i < 9; i++) { const q = i / 9 * 6.283, r = 0.21 + out * 0.09; line([[hx + Math.cos(q) * 0.12, hy + Math.sin(q) * 0.12], [hx + Math.cos(q) * r, hy + Math.sin(q) * r]], col, 0.03); }
+    if (a < 1) dot(...between(foe, edge, a), 0.03, '#ff4a38'); if (out > 0) line([edge, between(edge, foe, out)], '#cfe6ff', 0.035, out);
+  },
+  shell({ k, ph, dot, ring, hx, hy, foe, col }) {
+    const a = ph(0.05, 0.4), b = ph(0.4, 0.8); ring(hx, hy, 0.16, b > 0 && b < 0.3 ? '#fff' : col, 0.9, 0.035);
+    if (a < 1) dot(...between(foe, [hx + 0.14, hy - 0.05], a), 0.03, '#ff4a38'); else if (b < 1) dot(hx + 0.02, hy - 0.16 - b * 0.22, 0.045, '#f3e2d3', 1 - b * 0.7);
+    for (let i = 0; i < 3; i++) { const q = k * 6.283 + i * 2.09; dot(hx + Math.cos(q) * 0.16, hy + Math.sin(q) * 0.16, 0.022, '#f3e2d3'); }
+  },
+  repulse({ ph, ease, dot, ring, hx, hy, foe, col, shift }) {
+    const a = ph(0, 0.35), b = ease(ph(0.35, 0.75)), mid = between(foe, [hx, hy], 0.45); ring(hx, hy, 0.1 + b * 0.5, col, b < 1 ? 1 - b : 0, 0.05);
+    const at = between(foe, mid, a), far = between(at, [0.9, 0.24], b); shift(far[0] - foe[0], far[1] - foe[1]);
+  },
+};
 // A tiny cartoon of what each spell does: you (blue dot), enemies (red dots).
 function drawFx(cv, name, time) {
   const g = cv.getContext('2d'), W = cv.width, col = SPELLS[name].color, T = 1.8, k = (time % T) / T;
@@ -2063,7 +2448,8 @@ function drawFx(cv, name, time) {
   const foes = [[0.72, 0.38], [0.8, 0.6], [0.64, 0.72]];
   let foeCol = () => '#ff4a38', foeShift = () => [0, 0], foeA = () => 1;
   const look = ECARDS[name]?.look || name;
-  if (SPELLS[name].support || look === 'ward' && name !== 'ward') {
+  if (WARD_FILM[name]) { foes.length = 1; WARD_FILM[name]({ k, ph, ease, dot, ring, line, hx, hy, col, foe: foes[0], shift: (x, y) => { foeShift = () => [x, y]; } }); }
+  else if (SPELLS[name].support || look === 'ward' && name !== 'ward') {
     // Support: pulses around you, with the card's icon.
     for (let i = 0; i < 3; i++) { const q = (k + i / 3) % 1; ring(hx, hy, 0.06 + q * 0.3, col, 1 - q, 0.025); }
     if (name === 'mend' || name === 'focus') for (let i = 0; i < 5; i++) { const q = (k * 1.5 + i / 5) % 1; dot(hx - 0.15 + i * 0.075, hy + 0.15 - q * 0.4, 0.015, col, 1 - q); }
@@ -2175,35 +2561,13 @@ function placeSigil(x, z, dmg) {
   const m = new THREE.Mesh(G.ring, add('#3d97f0', 0.8)); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.09, z); m.scale.setScalar(2); scene.add(m);
   zones.push({ kind: 'sigil', x, z, r: 2, t: 0, life: 5, tick: 0, dmg, meshes: [m] });
 }
-// Nature: glyphs are planted where you stand; cast the same one on top of it to grow it.
-function growPlant(name) {
-  const near = zones.find(z => z.kind === 'plant' && z.card === name && Math.hypot(z.x - P.x, z.z - P.z) < 2.6);
-  if (near) {
-    if (near.lv < 3) { near.lv++; near.life = 18; near.mesh.scale.setScalar(0.5 + near.lv * 0.35); num(near.x, 2.2, near.z, near.lv === 2 ? 'Sprout!' : 'Tree!', '#c4855f', true); emit(near.x, 0.5, near.z, { n: 24, color: '#c4855f', speed: 3, up: 4, life: 0.6 }); }
-    return;
-  }
-  const plants = zones.filter(z => z.kind === 'plant');
-  if (plants.length >= 3) { const old = plants[0]; old.meshes.forEach(m => scene.remove(m)); zones.splice(zones.indexOf(old), 1); }
-  const mesh = new THREE.Group(), stem = new THREE.Mesh(G.oct, toon(0x81482b)); stem.scale.set(0.25, 0.7, 0.25); stem.position.y = 0.5; mesh.add(stem);
-  const leaf = new THREE.Mesh(G.oct, toon(0xc4855f)); leaf.scale.set(0.45, 0.3, 0.45); leaf.position.y = 1.05; mesh.add(leaf);
-  mesh.position.set(P.x, 0, P.z); mesh.scale.setScalar(0.85); scene.add(mesh);
-  zones.push({ kind: 'plant', card: name, lv: 1, x: P.x, z: P.z, t: 0, life: 18, tick: 1, rtick: 3, mesh, meshes: [mesh] });
-  num(P.x, 2.2, P.z, 'Seed planted', '#c4855f');
-}
 function updateGrowth(dt) {
   for (let i = zones.length - 1; i >= 0; i--) {
     const z = zones[i];
-    if (z.kind !== 'plant' && z.kind !== 'sigil') continue;
+    if (z.kind !== 'sigil') continue;
     z.t += dt;
-    if (z.kind === 'sigil') {
-      z.tick -= dt; z.meshes[0].material.opacity = 0.5 + Math.sin(z.t * 6) * 0.25;
-      if (z.tick <= 0) { z.tick = 1; for (const e of within(z.x, z.z, z.r)) { const dx = e.x - z.x, dz = e.z - z.z, d = Math.hypot(dx, dz) || 1; hurtEnemy(e, z.dmg, '#3d97f0', dx / d * 8, dz / d * 8); } }
-    } else {
-      z.mesh.rotation.y += dt * 0.6;
-      // seed: decoration; sprout: shoots thorns; tree: stronger thorns and roots nearby enemies
-      if (z.lv >= 2) { z.tick -= dt; if (z.tick <= 0) { z.tick = 2; const e = nearestSeen(z.x, z.z, 6.5); if (e) { boltFx([new THREE.Vector3(z.x, 1, z.z), new THREE.Vector3(e.x, 0.8, e.z)], '#c4855f', 0.05, 0.25); hurtEnemy(e, z.lv === 3 ? 2 : 1, '#c4855f'); } } }
-      if (z.lv >= 3) { z.rtick -= dt; if (z.rtick <= 0) { z.rtick = 4; ringFx(z.x, z.z, 3, '#c4855f', 0.4); for (const e of within(z.x, z.z, 3)) root(e, 1.5); } }
-    }
+    z.tick -= dt; z.meshes[0].material.opacity = 0.5 + Math.sin(z.t * 6) * 0.25;
+    if (z.tick <= 0) { z.tick = 1; for (const e of within(z.x, z.z, z.r)) { const dx = e.x - z.x, dz = e.z - z.z, d = Math.hypot(dx, dz) || 1; hurtEnemy(e, z.dmg, '#3d97f0', dx / d * 8, dz / d * 8); } }
     if (z.t >= z.life) { z.meshes.forEach(m => scene.remove(m)); zones.splice(i, 1); }
   }
 }
@@ -2269,7 +2633,7 @@ function sigilScreen(done) {
 const AIM = {
   strike: { half: 24, range: 12, how: 'chain', n: 1 },              // long and narrow: the aiming card
   fireball: { half: 35, range: 11, how: 'fire' }, qfire: { half: 35, range: 11, how: 'fire' }, guardflame: { half: 35, range: 11, how: 'fire' }, kindle: { half: 35, range: 11, how: 'fire' },
-  twinflame: { half: 42, range: 11, how: 'fire' }, firering: { half: 42, range: 11, how: 'fire' },
+  twinflame: { half: 42, range: 11, how: 'fire' }, firering: { half: 42, range: 11, how: 'fire' }, cinders: { half: 42, range: 11, how: 'fire' },
   lance: { half: 24, range: 11, how: 'line', width: 0.7 }, shard: { half: 24, range: 11, how: 'line', width: 0.6, first: true },
   snare: { half: 30, range: 9, how: 'line', width: 0.9, over: true }, wildfire: { half: 30, range: 9, how: 'line', width: 1, spread: 2, over: true },
   lightning: { half: 32, range: 9, how: 'chain' }, spark: { half: 32, range: 9, how: 'chain' }, static: { half: 32, range: 9, how: 'chain', n: 2 }, jolt: { half: 32, range: 9, how: 'chain', n: 1 },
@@ -2558,9 +2922,13 @@ function castFromHand(name, grade = 'good') {
   const lvl = hand.slots[i].up ? 2 : 1;
   const ok = cast(name, grade, lvl);
   if (!ok) return false;
+  const twin = grade === 'perfect' && !CIRCLES[name] && !['shuffle', 'quick'].includes(name) && circleOn('twincircle');
+  if (twin) { for (let k = 1; k <= twin.n; k++) { setTimeout(() => circleFlash(twin), 300 * k); castAgain(name, lvl, 1, 300 * k, k > 1 ? 'Again!' : 'Twice!'); } if (twin.s.mp) refund(twin.s.mp); }
   if (P.echoNext) { P.echoNext = false; const ex = P.fx, ez = P.fz; setTimeout(() => { if (state !== 'room') return; const m = run.mp, [fx, fz] = [P.fx, P.fz]; run.mp = Math.max(m, sp.cost); P.fx = ex; P.fz = ez; cast(name, grade, lvl); P.fx = fx; P.fz = fz; run.mp = m; num(P.x, 2.6, P.z, 'Echo!', '#3d97f0', true); hud(); }, 280); }
   playCard(i, ONCE.includes(name));
-  if (!ok.prime) padMsg(grade === 'perfect' ? `Perfect ${sp.name}!` : sp.name, grade === 'perfect' ? 'Critical: 150% power' : grade === 'rough' ? 'Rough drawing: 50% power' : '', grade === 'perfect' ? '#f2a59c' : sp.color);
+  beatCast(name, lvl, twin ? twin.n : 0);
+  if (CIRCLES[name]) padMsg(sp.name, CIRCLES[name].sub, CIRCLES[name].color);
+  else if (!ok.prime) padMsg(grade === 'perfect' ? `Perfect ${sp.name}!` : sp.name, grade === 'perfect' ? 'Critical: 150% power' : grade === 'rough' ? 'Rough drawing: 50% power' : '', grade === 'perfect' ? '#f2a59c' : sp.color);
   return ok;
 }
 
@@ -2579,6 +2947,7 @@ function initHand() {
   // Tutorial: make sure a Fireball starts in hand, since the tip asks for a circle.
   if (run.tutorial) { const f = hand.queue.findIndex(c => c.name === 'fireball'); if (f >= HAND) hand.queue.unshift(...hand.queue.splice(f, 1)); }
   refillHand();
+  if (deckHas('nature')) plantTree();
 }
 function refillHand() {
   for (let i = 0; i < hand.slots.length; i++) if (!hand.slots[i] && hand.queue.length) hand.slots[i] = hand.queue.shift();
@@ -2589,7 +2958,7 @@ function playCard(i, burn = false) {
   const c = hand.slots[i]; hand.cast = c.id; const worn = wearHand(i);
   // only hexes already sitting in the hand count this cast
   const expired = hand.slots.map((h, j) => j !== i && h && h.name === 'hex' && --h.hex <= 0);
-  if (burn) { hand.slots[i] = hand.queue.shift() || null; num(P.x, 3, P.z, `${SPELLS[c.name].name} used up`, '#ff9875'); }
+  if (burn) { hand.slots[i] = hand.queue.shift() || null; if (!CIRCLES[c.name]) num(P.x, 3, P.z, `${SPELLS[c.name].name} used up`, '#ff9875'); }
   else if (hand.queue.length) { hand.queue.push(c); hand.slots[i] = hand.queue.shift(); }
   else c.cool = RECHARGE;
   // Quick Draw: the 5th slot lasts a few casts, then that card goes back in line.
@@ -2602,6 +2971,7 @@ function playCard(i, burn = false) {
   });
   blowAway(worn);
   refillHand();
+  tearCasts(worn);
 }
 function addHex() {
   if (!hand || state !== 'room') return;
@@ -2631,8 +3001,8 @@ function tickInk() {
 }
 // The cards that lose their last crystal when slot i is cast. A card drawn by this very cast has none yet and is spared.
 function wearHand(i) {
-  const cast = hand.slots[i]; cast.wear = 0; cast.kept = false;
-  return hand.slots.filter(c => c && c !== cast && c.name !== 'hex' && !c.kept && c.wear > 0 && --c.wear <= 0);
+  const cast = hand.slots[i], burn = keeperAlive('keeperTear') ? 2 : 1; cast.wear = 0; cast.kept = false;
+  return hand.slots.filter(c => c && c !== cast && c.name !== 'hex' && !c.kept && c.wear > 0 && (c.wear -= burn) <= 0);
 }
 function blowAway(worn) {
   hand.blown = new Set(worn.map(c => `${c.id}`));
@@ -2648,16 +3018,30 @@ function inkPick(name) {
   own.sort((a, b) => !!a.c.kept - !!b.c.kept || !!b.c.up - !!a.c.up || a.c.wear - b.c.wear);
   return own.length ? own[0].i : -1;
 }
-function keepCard(i) {
+function keepCard(i, quiet) {
   const c = hand?.slots[i];
   if (!c || c.cool > 0 || state !== 'room' || paused) return;
   if (c.name === 'hex') { padMsg('A Hex cannot be kept', '', '#f3e2d3'); sfx('fail'); return; }
   const on = !c.kept;
   for (const o of hand.slots) if (o) o.kept = false;
   c.kept = on; sfx(on ? 'coin' : 'slash');
-  padMsg(on ? `${SPELLS[c.name].name} kept` : 'Let go', on ? 'It will not tear' : '', '#fff3ee');
+  if (!quiet) padMsg(on ? `${SPELLS[c.name].name} kept` : 'Let go', on ? 'It will not tear' : '', '#fff3ee');
   if (run.inkTip) { run.inkTip = false; tip(''); }
 }
+// The Keep button by the drawing thumb: it keeps the card that tears next. Tap again for the next card, after the last one it lets go.
+function keepNext() {
+  if (!hand || state !== 'room' || paused) return;
+  const left = c => c.wear > 0 ? c.wear : SIDES, list = hand.slots.filter(c => c && c.name !== 'hex' && !(c.cool > 0)).sort((a, b) => left(a) - left(b) || hand.slots.indexOf(a) - hand.slots.indexOf(b));
+  const at = list.findIndex(c => c.kept), c = at < 0 ? list[0] : list[at + 1] || list[at]; // past the last one: let go of it
+  if (c) keepCard(hand.slots.indexOf(c), true); // the card itself lights up
+}
+let keepV = '';
+function keepUi() {
+  const kept = hand?.slots.find(c => c?.kept), soon = !kept && hand?.slots.some(c => c && c.name !== 'hex' && c.wear === 1), v = `${kept?.id || ''}/${soon}`;
+  if (v === keepV) return; keepV = v; const b = $('keepbtn');
+  b.classList.toggle('on', !!kept); b.classList.toggle('soon', !!soon); b.querySelector('small').textContent = kept ? 'Kept' : 'Keep';
+}
+$('keepbtn').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); keepNext(); });
 function inkUi(tile, c) {
   const n = c && c.name !== 'hex' && c.wear > 0 ? c.wear : SIDES;
   if (tile.dataset.sides !== `${c?.id}/${n}`) {
@@ -2683,7 +3067,7 @@ function drawHex(cv) {
     g.beginPath(); crack.forEach(([x, y], j) => j ? g.lineTo(x * w, y * w) : g.moveTo(x * w, y * w)); g.stroke();
   }
 }
-const BURNERS = ['kindle', 'lance', 'firering', 'meteor', 'plasma'];
+const BURNERS = ['kindle', 'lance', 'firering', 'cinders', 'meteor', 'plasma'];
 const HEATED = ['fireball', 'guardflame', 'twinflame', 'frostfire', ...BURNERS]; // cards with a number that Heat raises
 // What a hand card does, at a glance: up to two icons with their number.
 function handStat(id, lv) {
@@ -2691,12 +3075,13 @@ function handStat(id, lv) {
   const burn = ['flame', `${burnDmg()}`, hot]; // what Burn does a second; hot = raised by Heat, shown brighter
   const own = { mend: [['heal', `${Math.round(s.heal * 100)}%`]], focus: [['mana', `+${s.mp}`]], shuffle: [['cards', 'new']], empower: [['buff', `x${s.n}`]], haste: [['move', `${s.time}s`]], quick: [['cards', '5']], overcharge: [['buff', `${s.time}s`]],
     chrono: [['slow', `${s.time}s`]], coldsnap: [['slow', `${s.time}s`]], icewall: [['block', `${s.time}s`]], frostbloom: [['slow', `${s.time}s`]], wildfire: [['status', `${s.burn}s`]], overgrowth: [['slow', `${s.root}s`], ['heal', '']],
+    tearcircle: [['cards', `${s.pow * 100}%`]], twincircle: [['echo', 'x2']], strokecircle: [['target', '+1']],
     wildheat: [['flame', `+${s.heat / HEAT_STEP}`]], icebreak: [['area', `${BREAK_DMG}`]],
     slam: [['area', `${Math.round((s.mul || 0) * 100)}%`], ['block', '']], stormseed: [['summon', '1']], combust: [['area', `${n}+`]], frostfire: [['area', `${n + 2}`], burn], frost: [['area', `${n}`], ['slow', '']], blizzard: [['area', `${n}`], ['slow', '']], sentinel: [['summon', `${n}`], ['slow', '']],
     snare: [['pierce', `${n}`], ['slow', '']], seed: [['area', `${n}`], ['slow', '']], insight: [['area', `${n}`], ['cards', '']], drain: [['heal', ''], ['chain', `${n}`]], blink: [['move', ''], ['area', `${n}`]], flash: [['move', ''], ['pierce', `${n}`]],
     missile: [['target', `${n}x${s.n}`]], twinflame: [['target', `${n}x2`], burn], storm: [['chain', `${n}x${s.waves}`]], overload: [['chain', `${n}x${s.n}`]], blades: [['summon', `${n}`]], ward: [['block', `${s.block}`]], repulse: [['block', `${s.block}`], ['pierce', '']] }[id];
   if (own) return own;
-  const kind = SUMMONS.includes(id) ? 'summon' : ['lightning', 'spark', 'static', 'plasma', 'shatterstorm'].includes(id) ? 'chain' : id === 'lance' ? 'pierce' : ['fireball', 'meteor', 'firering', 'shatter', 'gravity'].includes(id) ? 'area' : 'target';
+  const kind = SUMMONS.includes(id) ? 'summon' : ['lightning', 'spark', 'static', 'plasma', 'shatterstorm'].includes(id) ? 'chain' : id === 'lance' ? 'pierce' : ['fireball', 'meteor', 'firering', 'cinders', 'shatter', 'gravity'].includes(id) ? 'area' : 'target';
   const extra = { jolt: 'status', shard: 'slow', qfire: 'cards', wardinsight: 'cards', static: 'mana', shell: 'mana', spiked: 'pierce', glacier: 'slow', frostarmor: 'slow', livingward: 'heal', capacitor: 'chain', ember: 'target', mirror: 'echo' }[id];
   return [...(s.dmg ? [[kind, `${n}`, hot && id === 'fireball']] : []), ...(s.block ? [['block', `${s.block}`, hot && id === 'guardflame']] : []), ...(BURNERS.includes(id) ? [burn] : []), ...(extra ? [[extra, '']] : [])].slice(0, 2);
 }
@@ -2887,7 +3272,6 @@ function hud() {
     if (pe.dataset.k !== key) { pe.dataset.k = key; pe.innerHTML = `<b>Primed: ${esc(SPELLS[lastCast.name].name)}</b> ${list.slice(0, 2).map(([n, p]) => `${esc(SPELLS[n].name)} becomes ${esc(p.name)}`).join(' · ')}<i></i>`; }
     pe.classList.remove('hidden'); pe.querySelector('i').style.transform = `scaleX(${1 - (nowT - lastCast.t) / PRIME_WINDOW})`;
   } else pe.classList.add('hidden');
-  const cp = $('chargepill'); if (cp) { if (P.charge > 0) { cp.textContent = `Charge ${P.charge}`; cp.classList.remove('hidden'); } else cp.classList.add('hidden'); }
 }
 function drawGlyph(cv, name, guides = true, ink = null) {
   const g = cv.getContext('2d'), w = cv.width, h = cv.height, pad = w * 0.14, s = w - pad * 2;
@@ -2899,7 +3283,7 @@ function drawGlyph(cv, name, guides = true, ink = null) {
   // small hand cards.
   const multi = strokes.length > 1 && name !== 'slash', second = '#fff3ee';
   strokes.forEach((st, i) => {
-    const c = i && multi ? second : col, lw = Math.max(2, w / (ink ? 13 : 22));
+    const c = i && multi ? second : col, tap = Math.hypot(st.at(-1)[0] - st[0][0], st.at(-1)[1] - st[0][1]) < 0.02 && st.length === 2, lw = Math.max(2, w / (ink ? 13 : 22)) * (tap ? 1.4 : 1); // a dot is drawn bigger, or it gets lost
     if (i && multi && ink) { // dark edge under the white stroke
       g.strokeStyle = ink; g.lineWidth = lw * 1.9; g.shadowBlur = 0;
       g.beginPath(); st.forEach(([x, y], j) => j ? g.lineTo(pad + x * s, pad + y * s) : g.moveTo(pad + x * s, pad + y * s)); g.stroke();
@@ -2998,7 +3382,7 @@ function show(html, clear = false) {
   scr.classList.remove('hidden'); scr.classList.toggle('clear', clear); scr.scrollTop = 0; kwTip(null); deckButton();
 }
 function hideScreen() { frameTitle = ''; scr.classList.add('hidden'); scr.innerHTML = ''; kwTip(null); deckButton(); }
-function controls(on) { for (const id of ['hud', 'joyzone', 'padzone', 'inkzone', 'handbox', 'potions']) $(id).classList.toggle('hidden', !on); if (on) { pad.resize(); } }
+function controls(on) { for (const id of ['hud', 'joyzone', 'padzone', 'inkzone', 'handbox', 'potions']) $(id).classList.toggle('hidden', !on); $('keepbtn').classList.toggle('hidden', !on || !TEST_ON); if (on) { pad.resize(); } }
 function on(sel, fn) { scr.querySelectorAll(sel).forEach(el => el.addEventListener('click', e => { initAudio(); fn(el, e); })); }
 
 function titleScreen() {
@@ -3044,9 +3428,10 @@ function howTo() {
     ${part('Cards', ['You hold 4 cards and see the next 2.', 'Each cast burns one crystal off your other cards (white, below the card). With none left a card tears and the next one comes.', 'Waiting and slashing burn nothing.', 'Hold a card, then slide onto <b>Keep</b>: it will not tear. You can keep one at a time.', 'A cast card goes to the back of your deck.', 'After a fight, pick 1 of 3 new cards.', 'Hex cards clog your hand. Cast 2 other spells to clear one.'])}
     ${part('Icons', [['target', 'one enemy'], ['area', 'area'], ['chain', 'several enemies'], ['block', 'Block'], ['heal', 'heal'], ['slow', 'slow or stop'], ['summon', 'summon'], ['move', 'move'], ['cards', 'cards'], ['mana', 'MP'], ['buff', 'stronger']].map(([k, t]) => `${ico(k)} ${t}`))}
     ${part('Extra marks', ['Small loop: draw a card.', 'Line underneath: block.', 'Check mark: MP back.', 'Line sticking out: pierce or push.', 'Dot: burn, slow or another status.', 'Circle around it: bigger area.'])}
-    ${part('Elements', ['<b>Fire:</b> draw big for a bigger blast that costs more MP.', '<b>Lightning:</b> draw fast to hit harder.', '<b>Ice:</b> draw slowly to freeze longer.', 'Fire builds <b>Heat</b> and Ice builds <b>Cracks</b>: the longer the fight, the stronger they get.', '<b>Arcane:</b> missiles find the marked enemy and burst on cover. Wards leave a sigil trap around you.', '<b>Nature:</b> cast on the same spot again to grow the plant.'])}
+    ${part('Elements', ['<b>Fire:</b> draw big for a bigger blast that costs more MP.', '<b>Lightning:</b> draw fast to hit harder.', '<b>Ice:</b> draw slowly to freeze longer.', 'Fire builds <b>Heat</b> and Ice builds <b>Cracks</b>: the longer the fight, the stronger they get.', '<b>Arcane:</b> missiles find the marked enemy and burst on cover. Wards leave a sigil trap around you.', '<b>Nature:</b> a tree walks beside you. Nature cards make it grow, and it attacks with the element you cast last.', 'Lightning builds <b>Charge</b>: every 3, all your spells jump once more.', 'Arcane repeats every 4th spell for free, and more often the more you use it.'])}
     ${part('Super and potions', ['You draw your own sigil at the start of a run.', 'When the Super bar is full, draw it to unleash both elements.', 'Tap a potion to drink it. You carry up to 3.'])}
     ${part('Keywords', KW_KEYS.map(k => `<b>${KEYWORDS[k][0]}:</b> ${KEYWORDS[k][2]}`))}
+    ${TEST_ON ? part('Magic circles', ['Draw one and it lies under you until the fight ends, changing a rule.', 'Keepers (yellow on the map) give them. Elites give relics.', 'No limit, and the same circle again makes it stronger. But each one fills a place in your deck.']) : ''}
     ${part('Big enemies', ['Red skull: an attack on the whole room. Draw Guard when the ring turns gold.', 'After it, a boss is open: slash for 2 extra MP a hit. A Perfect Block keeps it open longer.', 'A boss changes at the two marks on its bar.', `Against bosses, a Guard that stops an attack gives ${GUARD_MP} MP back.`, 'Wisps float too high to slash. Shield Knights block slashes from the front. Use spells.', 'Lightning interrupts the Hollow Knight\'s Shockwave.'])}
     </div><h2>First shapes</h2>
     <div class="deal">${list.map(s => s === 'slash' ? itemCard({ ...slashItem(), still: true }) : spellCard(s, { still: true })).join('')}</div>
@@ -3056,13 +3441,13 @@ function howTo() {
 }
 
 // ---------- map screen ----------
-const NODE_COL = { fight: '#b8a098', elite: '#a32921', merchant: '#f2a59c', event: '#f3e6e2', rest: '#e0564a', boss: '#d60d00' };
-const NODE_NAME = { fight: 'Enemies', elite: 'Elite', merchant: 'Merchant', event: 'Unknown', rest: 'Rest site', boss: 'Boss' };
+const NODE_COL = { fight: '#b8a098', elite: '#a32921', ...(TEST_ON ? { mini: '#ffb35c' } : {}), merchant: '#f2a59c', event: '#f3e6e2', rest: '#e0564a', boss: '#d60d00' };
+const NODE_NAME = { fight: 'Enemies', elite: 'Elite', mini: 'Keeper', merchant: 'Merchant', event: 'Unknown', rest: 'Rest site', boss: 'Boss' };
 const NODE_ICON = { fight: 'swords', elite: 'summon', merchant: 'coins', event: 'unknown', rest: 'flame' };
 // Icons centred on 0,0. The frame says the kind too: enemies a diamond, elites a spiked star, the rest a crystal.
-const nodeIcon = t => t === 'boss' ? '<path d="M-12 7L-14-9-6-2 0-12 6-2 14-9 12 7Z" fill="#2a1412"/>' : `<path transform="scale(.78) translate(-12 -12)" d="${GLYPHS[NODE_ICON[t]]}" fill="#2a1412" fill-rule="evenodd"/>`;
+const nodeIcon = t => t === 'mini' ? '<path d="M0-13A13 13 0 1 0 0 13 13 13 0 1 0 0-13ZM0-10.500A10.500 10.500 0 1 1 0 10.500 10.500 10.500 0 1 1 0-10.500ZM0-9L8 5H-8Z" fill="#2a1412" fill-rule="evenodd"/>' : t === 'boss' ? '<path d="M-12 7L-14-9-6-2 0-12 6-2 14-9 12 7Z" fill="#2a1412"/>' : `<path transform="scale(.78) translate(-12 -12)" d="${GLYPHS[NODE_ICON[t]]}" fill="#2a1412" fill-rule="evenodd"/>`;
 const starPts = (n, r, q) => Array.from({ length: n * 2 }, (_, i) => { const a = i * Math.PI / n - Math.PI / 2, d = i % 2 ? r * q : r; return `${(Math.cos(a) * d).toFixed(1)} ${(Math.sin(a) * d).toFixed(1)}`; }).join('L');
-const nodeShape = (t, r) => `M${t === 'boss' ? starPts(8, r * 1.3, 0.74) : t === 'elite' ? starPts(6, r * 1.32, 0.72) : t === 'fight' ? starPts(2, r * 1.3, 0.92) : starPts(3, r * 1.18, 0.98)}Z`;
+const nodeShape = (t, r) => `M${t === 'boss' ? starPts(8, r * 1.3, 0.74) : t === 'elite' ? starPts(6, r * 1.32, 0.72) : t === 'mini' ? starPts(4, r * 1.42, 0.8) : t === 'fight' ? starPts(2, r * 1.3, 0.92) : starPts(3, r * 1.18, 0.98)}Z`;
 const nodePulse = (t, r) => `<path d="${nodeShape(t, r + 5)}" fill="none" stroke="#fff" stroke-width="2.5" opacity=".9"><animateTransform attributeName="transform" type="scale" values="1;1.2;1" dur="1.4s" repeatCount="indefinite"/></path>`;
 // The path runs from the bottom to the boss at the top. It keeps a comfortable size, so #mapwrap scrolls; the rest stays.
 function drawMap() {
@@ -3110,7 +3495,7 @@ function openMap() {
 function enterNode(id) {
   const n = nodeById(id);
   run.node = id; run.map.visited.push(id); run.floor = n.row;
-  if (n.type === 'fight' || n.type === 'elite' || n.type === 'boss') startRoom(n.type, n.row);
+  if (n.type === 'fight' || n.type === 'elite' || n.type === 'mini' || n.type === 'boss') startRoom(n.type, n.row);
   else if (n.type === 'merchant') merchant();
   else if (n.type === 'rest') rest();
   else if (n.type === 'event') event();
@@ -3125,7 +3510,8 @@ function clearRoom() {
   for (const f of fx) scene.remove(f.obj);
   for (const a of allies) scene.remove(a.model.g);
   for (const zn of zones) (zn.meshes || []).forEach(m => scene.remove(m));
-  P.charge = 0; P.heat = 0; burnShown = 1; P.burnSpread = P.breakSpread = false; castTok = null; P.guardPay = false; P.wardMods = null; P.mirrorT = 0; wardWas = 0;
+  clearCircles(); clearTraits(); hitTok = null;
+  P.charge = 0; P.heat = 0; burnShown = 1; P.burnSpread = P.breakSpread = false; castTok = null; P.guardPay = false; P.wardMods = null; P.mirrorT = 0; P.fort = false; P.fortMax = 0; P.ward = 0; P.block = 0; shell.g.visible = false; acting = null; wardWas = 0;
   enemies = []; shots = []; bolts = []; zones = []; allies = []; pending = []; lastCast = null; lastBlink = null; hand = null; fx.length = 0; parts.length = 0; sprites.length = 0; flights = []; P.chrono = 0; P.freeCast = 0; P.inkT = 0; P.echoNext = false; P.stoneskin = false; P.empower = 0; P.overT = 0; P.hasteT = 0; P.focusT = 0;
   if (room?.chest) scene.remove(room.chest);
   $('nums').innerHTML = ''; floaters.length = 0;
@@ -3135,18 +3521,23 @@ function clearRoom() {
 // ---------- test mode ----------
 // For Redmofu, not for players: pick a deck and an opponent and fight right away. Only the try-out shows the
 // buttons, or any version opened with #test at the end of its address. A run in progress is kept and comes back.
-const TEST_ON = /試作/.test(document.title) || location.hash === '#test';
 const TEST_START = ['strike', 'strike', 'strike', 'strike', 'ward', 'ward', 'fireball', 'frost'];
 const TEST_DECKS = {
   both: { name: 'Fire + Ice', els: ['fire', 'ice'], deck: ['strike', 'strike', 'ward', 'ward', 'fireball', 'frost', 'kindle', 'kindle', 'lance', 'qfire', 'shard', 'shard', 'coldsnap', 'insight'], tip: 'Burning adds Heat to your flame. Ice cards add Cracks, and the 3rd Breaks.' },
-  fire: { name: 'Fire', els: ['fire', 'ice'], deck: ['strike', 'strike', 'ward', 'ward', 'fireball', 'fireball', 'kindle', 'kindle', 'lance', 'guardflame', 'qfire', 'wildheat'], tip: 'Kindle and Fire Lance add Heat. Every 3 Heat, Burn and Fireball hit harder.' },
+  fire: { name: 'Fire', els: ['fire', 'ice'], deck: ['strike', 'strike', 'ward', 'ward', 'fireball', 'fireball', 'kindle', 'cinders', 'cinders', 'lance', 'guardflame', 'qfire', 'combust', 'wildheat'], tip: 'Kindle, Cinders and Fire Lance add Heat, even when they kill. Every 3 Heat, Burn and Fireball hit harder.' },
   ice: { name: 'Ice', els: ['fire', 'ice'], deck: ['strike', 'strike', 'ward', 'ward', 'frost', 'shard', 'shard', 'coldsnap', 'insight', 'frostarmor', 'shatter', 'icebreak'], tip: 'Each Ice card adds a Crack. The 3rd Breaks, harder every time.' },
+  arcane: { name: 'Arcane shields', els: ['arcane', 'fire'], deck: ['strike', 'strike', 'ward', 'ward', 'missile', 'missile', 'spiked', 'shell', 'repulse', 'fortress', 'mirror', 'slam'], tip: 'Each shield looks different. Let them hit you.' },
+  circles: { name: 'Magic circles', els: ['fire', 'ice'], deck: ['strike', 'strike', 'strike', 'ward', 'ward', 'fireball', 'fireball', 'frost', 'kindle', 'shard', 'tearcircle', 'twincircle', 'strokecircle'], tip: 'Draw a magic circle. It stays under you and changes a rule for the whole fight.' },
+  jump: { name: 'Lightning + Arcane', els: ['lightning', 'arcane'], deck: ['strike', 'strike', 'ward', 'ward', 'spark', 'spark', 'jolt', 'static', 'missile', 'missile', 'wardinsight', 'spiked'], tip: 'Lightning cards fill the bolt: every 3, all spells jump. When the ring glows, your next spell repeats.' },
+  tree: { name: 'Nature + Ice', els: ['nature', 'ice'], deck: ['strike', 'strike', 'ward', 'ward', 'snare', 'snare', 'whip', 'seed', 'frost', 'shard', 'shard', 'coldsnap'], tip: 'Every 2 Nature cards give your tree 1 attack. It attacks with the last element you cast.' },
   starter: { name: 'Starter', els: ['fire', 'ice'], deck: TEST_START, tip: '' },
 };
 const TEST_FIGHTS = {
   practice: { name: 'Practice targets', text: "They don't attack or die", kind: 'practice', row: 0, waves: [] },
-  early: { name: 'Early fight', text: 'Floor 1', kind: 'fight', row: 0 }, late: { name: 'Late fight', text: 'Floor 6', kind: 'fight', row: 5 },
+  sparring: { name: 'Sparring', text: 'New attackers keep coming', kind: 'practice', row: 0, waves: Array.from({ length: 99 }, () => ['slime', 'slime', 'imp']) },
+  early: { name: 'Early fight', text: 'Floor 1', kind: 'fight', row: 0 }, late: { name: 'Late fight', text: `Floor ${ROWS - 1}`, kind: 'fight', row: ROWS - 2 },
   knight: { name: 'Hollow Knight', text: 'Elite', kind: 'elite', row: 4, waves: [['knight']] }, golem: { name: 'Glyph Golem', text: 'Elite', kind: 'elite', row: 4, waves: [['golem']] }, twins: { name: 'Fire & Ice Twins', text: 'Elite', kind: 'elite', row: 4, waves: [['twinFire', 'twinIce']] },
+  ...(TEST_ON ? Object.fromEntries(KEEPERS.map(id => [id, { name: ENEMIES[id].name, text: 'Keeper', kind: 'mini', row: 3, waves: [[id]] }])) : {}),
   ...Object.fromEntries(Object.entries(BOSSES).map(([id, b]) => [id, { name: b.name.replace(/^The /, ''), text: 'Boss', kind: 'boss', row: ROWS, waves: [[id]] }])),
 };
 const TEST_MAX = 30;
@@ -3211,7 +3602,7 @@ function testFight(id) {
   run.mp = run.maxMp;
   startRoom(f.kind, f.row, { waves: f.waves?.map(w => [...w]) });
   if (f.kind !== 'practice') return;
-  for (const [x, z] of [[0, -1], [-1.9, -2.4], [1.9, -2.4]]) spawnEnemy('dummy', x, z);
+  if (!f.waves.length) for (const [x, z] of [[0, -1], [-1.9, -2.4], [1.9, -2.4]]) spawnEnemy('dummy', x, z);
   const hint = testPreset()?.tip, r = room;
   if (hint) { tip(hint); setTimeout(() => { if (room === r) tip(''); }, 9000); }
 }
@@ -3232,10 +3623,12 @@ function startRoom(kind, row, opts = {}) {
   initHand(); controls(true); hud();
   if (kind === 'boss') setupBossBar();
   else if (kind === 'elite') banner('Elite', eliteName || 'Hollow Knight');
+  else if (kind === 'mini') { const k = ENEMIES[room.waves[0][0]]; banner(k.name, k.rule); }
+  else if (room.waves.length === 1 && kind === 'fight') banner('Quick fight');
   else banner(kind === 'practice' ? 'Practice' : `Floor ${row + 1}`);
   calmT = VOLLEY.first;
   if (run.inkTip == null && !run.tutorial) run.inkTip = true;
-  if (run.inkTip) tip('Each cast burns your other cards. Hold one and slide to Keep.');
+  if (run.inkTip) tip(TEST_ON ? 'Each cast burns your other cards. Tap Keep to save one.' : 'Each cast burns your other cards. Hold one and slide to Keep.');
   if (run.tutorial) { tut = 0; tip('Hold the left side and drag to move.'); }
 }
 function roomCleared() {
@@ -3263,7 +3656,7 @@ function openChest() {
   if (room.mimic) return springMimic();
   scene.remove(room.chest); room.chest = null; tip('');
   sfx('coin');
-  const gold = room.kind === 'elite' ? randi(35, 50) : randi(14, 24);
+  const gold = room.kind === 'elite' || room.kind === 'mini' ? randi(35, 50) : randi(14, 24);
   run.gold += gold;
   rewardScreen(room.kind, gold);
 }
@@ -3272,13 +3665,13 @@ function exitRoom() { room.doorOpen = true; tip('The door is open. Walk through 
 // ---------- rewards ----------
 function spellOption(name) {
   const sp = SPELLS[name], n = copies(name);
-  return { kind: `${sp.pair ? 'Fusion' : sp.support ? 'Neutral' : ELEMS[sp.el] ? ELEMS[sp.el].name : 'Card'}${sp.rar && !sp.support ? ` ${sp.rar}` : ''} · ${sp.cost} MP${n ? ` · you have ${n}` : ''}`, title: sp.name, learn: name };
+  return { kind: `${CIRCLES[name] ? 'Magic circle' : sp.pair ? 'Fusion' : sp.support ? 'Neutral' : ELEMS[sp.el] ? ELEMS[sp.el].name : 'Card'}${sp.rar && !sp.support ? ` ${sp.rar}` : ''} · ${sp.cost} MP${n ? ` · you have ${n}` : ''}`, title: sp.name, learn: name };
 }
 // Three different cards to pick from: new spells more likely than copies.
 const RAR_W = { starter: 1.5, common: 6, uncommon: 3, rare: 1 };
 // The cards that build an element's growth. While the deck has none for an element of the run, every
 // choice of 3 includes one, so luck cannot keep Heat or Cracks out of a run.
-const BUILDERS = { fire: ['kindle', 'lance', 'twinflame', 'firering'], ice: ['shard', 'coldsnap', 'insight', 'frostarmor'] };
+const BUILDERS = { fire: ['kindle', 'lance', 'twinflame', 'firering', 'cinders'], ice: ['shard', 'coldsnap', 'insight', 'frostarmor'] };
 const missingGrowth = () => (run.elements || []).filter(el => BUILDERS[el] && !run.deck.some(c => BUILDERS[el].includes(cBase(c))));
 function cardChoices(n) {
   const pool = poolFor().map(id => {
@@ -3407,7 +3800,7 @@ const KEYWORDS = {
   perfectblock: ['Perfect Block', 'perfect block', 'Guard right before a big attack: no damage, hits back, full MP.'],
   perfect: ['Perfect', 'perfect', 'Neat drawing: 150% power.'],
   burn: ['Burn', 'burn(?:s|ing|ed)?', '1 damage a second, +1 for every 3 Heat.'],
-  heat: ['Heat', 'heat', 'Every 3 make Burn hit 1 harder, all fight. +1 when a card Burns an enemy.'],
+  heat: ['Heat', 'heat', `Every 3 make Burn hit 1 harder, all fight. +1 when a card Burns an enemy${TEST_ON ? ', or kills it with the hit' : ''}.`],
   crack: ['Crack', 'crack(?:s|ed)?', 'Ice cards that Slow or Freeze add 1. The 3rd Breaks.'],
   break: ['Break', 'breaks?', `Deals ${BREAK_DMG}, and ${BREAK_UP} more each time on that enemy.`],
   freeze: ['Freeze', 'freez(?:e|es|ing)|frozen', "Can't move or attack."],
@@ -3415,11 +3808,13 @@ const KEYWORDS = {
   root: ['Root', 'root(?:s|ed|ing)?', "Can't move, but can attack."],
   shock: ['Shock', 'shock', 'Next hit: +50% damage.'],
   block: ['Block', 'block', 'Soaks damage for a few seconds.'],
-  charge: ['Charge', 'charge', '+1 per Lightning card you cast, up to 5.'],
+  charge: ['Charge', 'charge', '+1 per Lightning card. Every 3, all your spells jump once more, at 50%.'],
+  again: ['Again', 'again!', 'Every 4th spell is cast again for free. Arcane cards make it every 3rd, then every 2nd.'], tree: ['Tree', 'tree', 'Starts without an attack. Every 2 Nature cards: +1. Hits with the element you cast last.'],
   chain: ['Chain', 'chains?', 'Jumps to nearby enemies. The number is how many it hits.'],
   pierce: ['Pierce', 'pierces?', 'Hits everyone in line.'],
   draw: ['Draw a card', 'draws? (?:a|1) card', '1 extra card in hand. It goes back after 2 casts.'],
   summon: ['Summon', 'summons?', 'Fights for you. Up to 3.'],
+  ...(TEST_ON ? { circle: ['Magic circle', 'magic circles?', 'Draw it once. It works until the fight ends. More of the same add up.'] } : {}),
   hex: ['Hex', 'hex(?:es)?', 'Clogs your hand. Cast 2 other spells to clear it.'],
 };
 // What each kind of item is; shown with its card.
@@ -3440,6 +3835,8 @@ function spellKeys(id, lv = 1) {
   put('heat', keys.includes('burn') && el.includes('fire'));
   put('crack', el.includes('ice') && (keys.includes('slow') || keys.includes('freeze')));
   put('break', keys.includes('crack'));
+  put('charge', el.includes('lightning')); put('again', el.includes('arcane')); put('tree', el.includes('nature'));
+  if (CIRCLES[id]) keys.unshift('circle');
   return keys;
 }
 const kwBox = keys => keys.length ? `<div class="kws">${keys.map(k => { const [word, text] = KINDS[k] || [KEYWORDS[k][0], KEYWORDS[k][2]]; return `<div><b>${word}</b> ${text}</div>`; }).join('')}</div>` : '';
@@ -3497,7 +3894,7 @@ const effectLines = html => html.replace(/\.(<\/b>)? /g, '.$1\n').replace(/(\d(?
 const upText = id => { const was = statLine(id, 1).split(' '); return kw(statLine(id, 2).split(' ').map((w, i) => w === was[i] ? w : `\u0001${w}\u0002`).join(' ')).replace(/\u0001/g, '<b class="up">').replace(/\u0002/g, '</b>'); };
 // o: title, lv (2 = upgraded), up (mark what the upgrade changes), note (after the rarity), i, price, cant, still
 function spellCard(id, o = {}) {
-  const sp = SPELLS[id], kind = cardKind(id), el = kind === 'fusion' ? 'Fusion' : kind === 'neutral' ? 'Neutral' : ELEMS[kind].name, [color, color2] = id === 'hex' ? ['#95574d'] : cardColors(id);
+  const sp = SPELLS[id], kind = cardKind(id), el = CIRCLES[id] ? 'Magic circle' : kind === 'fusion' ? 'Fusion' : kind === 'neutral' ? 'Neutral' : ELEMS[kind].name, [color, color2] = id === 'hex' ? ['#95574d'] : cardColors(id);
   return cardHtml({ ...o, keys: cardKeys({ ...o, learn: id }), cls: ` spell${rarClass(id)}${o.hand ? ' inhand' : ''}`, color, color2, faces: [id, kind], title: o.title || sp.name,
     gem: `<span class="gem${o.lv === 2 ? ' up' : ''}" title="MP cost">${figures(o.gem ?? sp.cost)}</span>`,
     art: `${cardPic(id)}<canvas class="gl" width="200" height="200"${o.hand ? '' : ` data-g="${id}" data-ink="1"`}></canvas>${o.hand ? '' : `<canvas class="fx" width="150" height="150" data-fx="${id}"></canvas>${tryBtn(id)}`}`,
@@ -3553,15 +3950,15 @@ addEventListener('keydown', e => { if (e.key !== 'Escape' || !$('practice').clas
 const optionCard = (o, i) => ({ ...o, i, price: o.price ? `${o.price}g` : '', note: o.learn && copies(o.learn) ? `have ${copies(o.learn)}` : '', cant: (!!o.price && run.gold < o.price) || (!!o.remove && run.deck.length <= 1) });
 function rewardScreen(kind, gold) {
   state = 'screen'; controls(false);
-  const opts = rewardOptions(kind);
+  const opts = kind === 'mini' ? Object.keys(CIRCLES).map(spellOption) : rewardOptions(kind);
   const relics = [];
   if (kind === 'elite') { const r = freeRelics()[0]; if (r) { addRelic(r.id); relics.push(r); } }
   if (room?.mimicBonus) { const r = freeRelics()[0]; if (r) { addRelic(r.id); relics.push(r); } }
   const potion = Math.random() < (kind === 'elite' ? 0.6 : 0.4) ? randomPotion() : null;
-  show(`<div class="rw"><div class="rwside"><h2>${kind === 'elite' ? 'Elite defeated!' : 'Victory!'}</h2><p>You found <b style="color:var(--gold)">${gold} gold</b>.</p>
+  show(`<div class="rw"><div class="rwside"><h2>${kind === 'elite' ? 'Elite defeated!' : kind === 'mini' ? 'Keeper defeated!' : 'Victory!'}</h2><p>You found <b style="color:var(--gold)">${gold} gold</b>.</p>
     ${relics.map(r => `<button class="card found" data-kw="${kwKeys(r.desc, 'relic').join(' ')}">${lootRow(relicIcon(r, 44), 'Relic', r.name, r.desc)}</button>`).join('')}
     ${potion ? `<button class="card found" data-kw="${kwKeys(POTIONS[potion].desc, 'potion').join(' ')}">${lootRow(potionBottle(potion), 'Potion', POTIONS[potion].name, POTIONS[potion].desc)}</button>` : ''}
-    <p>Pick a card for your deck.</p></div>
+    <p>${kind === 'mini' ? 'Pick a magic circle for your deck.' : 'Pick a card for your deck.'}</p></div>
     <div class="deal">${opts.map((o, i) => shopCard(optionCard(o, i))).join('')}</div><button class="btn ghost" id="skip">Skip</button></div>`, true);
   paintCards(scr);
   const loot = [...relics.map(relicItem), ...(potion ? [potionItem(potion)] : [])];
@@ -4173,11 +4570,13 @@ function weakChip(e) {
 // The hero wears the same heart, and a shield with the Block that is left.
 const SHIELD = 'M20 3L36 8v12c0 8-7 13-16 17C11 33 4 28 4 20V8z';
 // Growth. The hero's flame fills up in thirds and says how much harder Burn hits ("+1"); a burning enemy's flame says what Burn deals a second.
-const FLAME = 'M21 2L29 13L34 9L36 25L30 35L20 39L10 35L4 25L8 14L14 19Z';
+const FLAME_PATH = 'M21 2L29 13L34 9L36 25L30 35L20 39L10 35L4 25L8 14L14 19Z';
 // An enemy's ice: three spikes. The 1st and 2nd Crack snap a side spike off, the 3rd bursts it all.
 const ICE = { left: 'M13 39L1 25L3 9L13 21Z', mid: 'M12 39L11 14L20 0L29 14L28 39Z', right: 'M27 39L27 21L38 12L39 27Z' };
 let growId = 0;
-function flameChip(cls) {
+const LEAF = 'M20 1L34 15L32 28L20 37L8 28L6 15Z';
+const BOLT = 'M25 1L7 22L17 23L12 39L34 15L23 15Z';
+function flameChip(cls, FLAME = FLAME_PATH) {
   const el = document.createElement('span'), id = `gc${++growId}`; el.className = cls;
   el.innerHTML = `<svg viewBox="0 0 40 40"><clipPath id="${id}"><path d="${FLAME}"/></clipPath><path class="empty" d="${FLAME}"/><g clip-path="url(#${id})"><rect width="40" height="40"/><path class="notch" d="M0 14.500H40M0 27H40"/></g><path class="edge" d="${FLAME}"/></svg><b></b>`;
   return el;
@@ -4226,6 +4625,15 @@ function iceBurst(e) {
   c.animate([{ transform: 'scale(0)' }, { transform: 'scale(0)', offset: 0.55 }, { transform: 'scale(1.9)', filter: 'brightness(2)', offset: 0.72 }, { transform: 'none' }], { duration: 800, easing: 'ease-out' });
 }
 // A new step of Heat: sparks fly from the hero's flame to everything that just got stronger, and the numbers there go up as they land.
+// The flame of an enemy that died before it could burn flies to the hero.
+function heatFrom(e) {
+  if (calm.matches) return;
+  const at = (x, y, z) => { vtmp.set(x, y, z).project(camera); return [(vtmp.x * 0.5 + 0.5) * innerWidth, (-vtmp.y * 0.5 + 0.5) * innerHeight]; };
+  const [x0, y0] = at(e.x, 1, e.z), [x1, y1] = at(P.x, 1, P.z), dx = x1 - x0, dy = y1 - y0;
+  const g = document.createElement('div'); g.className = 'chipbit fire'; g.style.cssText = `left:${x0 - 18}px;top:${y0 - 18}px;width:36px;height:36px`;
+  g.innerHTML = `<svg viewBox="0 0 40 40"><path d="${FLAME_PATH}"/></svg>`; $('app').append(g);
+  g.animate([{ transform: 'scale(.6)' }, { transform: `translate(${dx * 0.35}px,${dy * 0.35 - 30}px) scale(1.25)`, offset: 0.45 }, { transform: `translate(${dx}px,${dy}px) scale(.7)` }], { duration: 480, easing: 'ease-in' }).onfinish = () => g.remove();
+}
 function heatFlight() {
   const land = () => { burnShown = burnDmg(); if (hand) hand.stale = true; };
   const from = heroB?.heat.getBoundingClientRect();
@@ -4236,7 +4644,7 @@ function heatFlight() {
     const q = t.getBoundingClientRect(); if (!q.width) continue;
     const x = q.left + q.width / 2 - from.left - from.width / 2, y = q.top + q.height / 2 - from.top - from.height / 2;
     const g = document.createElement('div'); g.className = 'chipbit fire'; g.style.cssText = `left:${from.left}px;top:${from.top}px;width:${from.width}px;height:${from.height}px`;
-    g.innerHTML = `<svg viewBox="0 0 40 40"><path d="${FLAME}"/></svg>`; $('app').append(g);
+    g.innerHTML = `<svg viewBox="0 0 40 40"><path d="${FLAME_PATH}"/></svg>`; $('app').append(g);
     g.animate([{ transform: 'scale(1.2)' }, { transform: `translate(${x * 0.4}px,${y * 0.4 - 26}px) scale(.95)`, offset: 0.5 }, { transform: `translate(${x}px,${y}px) scale(.6)` }], { duration: 460, easing: 'ease-in' }).onfinish = () => g.remove();
   }
   setTimeout(land, 440);
@@ -4255,7 +4663,7 @@ function makeHeroBadge() {
   heroB = { el, heat, heatV: 0, blk: el.querySelector('.blk'), heart: el.querySelector('.hp'), fill: el.querySelector('rect'), hp: null, max: 0, block: 0 };
 }
 function updateHeroBadge(w, h) {
-  if (!run || state !== 'room') { heroB?.el.classList.add('hidden'); $('hurt').classList.remove('low'); return; }
+  if (!run || state !== 'room') { heroB?.el.classList.add('hidden'); heroB?.tree?.remove(); if (heroB) heroB.tree = null; $('hurt').classList.remove('low'); return; }
   if (!heroB?.el.isConnected) makeHeroBadge();
   const b = heroB, hp = Math.ceil(run.hp), block = P.ward > 0 ? Math.ceil(P.block) : 0;
   b.el.classList.remove('hidden');
@@ -4280,8 +4688,44 @@ function updateHeroBadge(w, h) {
     if (heat) popBadge(b.heat, Math.floor(heat / HEAT_STEP) > Math.floor(b.heatV / HEAT_STEP) ? 2.1 : 1.5, 380);
     b.heatV = heat;
   }
+  traitChips(b, w, h);
   vtmp.set(P.x, 0, P.z + 0.55).project(camera);
   b.el.style.transform = `translate(${(vtmp.x * 0.5 + 0.5) * w}px,${(-vtmp.y * 0.5 + 0.5) * h}px) translate(-50%,-20%)`;
+}
+// Lightning's bolt fills in thirds like the flame; below it, how often spells jump. Arcane's ring has one piece per cast
+// until a spell repeats; it glows when the next one will. The tree wears its attack at its foot, and one leaf
+// for each Nature cast it needs for the next +1.
+function traitChips(b, w, h) {
+  const ch = P.charge || 0;
+  const bolt = ch > 0 || deckHas('lightning'); // there from the start, empty, so you see that it fills
+  if (b.chargeV !== ch || b.boltOn !== bolt) {
+    b.boltOn = bolt; if (!b.charge) b.el.prepend(b.charge = flameChip('charge', BOLT));
+    const lv = jumps(), part = ch % CHARGE_STEP / CHARGE_STEP || (ch ? 1 : 0); b.charge.classList.toggle('hidden', !bolt);
+    chipText(b.charge, lv ? `Jump ${lv}` : ''); b.charge.querySelector('rect').style.transform = `translateY(${2 + 37 * (1 - part)}px)`; b.charge.style.setProperty('--k', grow(lv));
+    if (ch) popBadge(b.charge, ch % CHARGE_STEP ? 1.5 : 2.1, 380); b.chargeV = ch;
+  }
+  const beat = P.arc ? `${P.beat || 0}/${beatGap()}` : '';
+  if ((b.beatV || '') !== beat) {
+    if (!b.beat) { b.beat = document.createElement('span'); b.el.prepend(b.beat); }
+    const n = P.beat || 0, gap = beatGap(), ready = n === gap - 1; b.beat.className = `beat${beat ? '' : ' hidden'}${ready ? ' ready' : ''}`;
+    const at = a => `${(20 + Math.sin(a) * 14).toFixed(1)} ${(20 - Math.cos(a) * 14).toFixed(1)}`, turn = Math.PI * 2 / gap;
+    const ring = Array.from({ length: gap }, (_, i) => `<path class="${i < n ? 'on' : ''}" d="M${at(i * turn + 0.17)}A14 14 0 0 1 ${at((i + 1) * turn - 0.17)}"/>`).join('');
+    b.beat.innerHTML = `<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="19"/>${ring}</svg><b>${ready ? 'x2' : ''}</b>`;
+    if (beat) popBadge(b.beat, n ? 1.35 : 1.8, 320); b.beatV = beat;
+  }
+  const T = P.tree;
+  if (!T) { b.tree?.remove(); b.tree = null; return; }
+  if (!b.tree) { b.tree = document.createElement('div'); b.tree.className = 'badge treeb'; b.tree.innerHTML = `<span class="atk"><svg viewBox="0 0 40 40"><path d="${SPARK}"/></svg><b></b></span>${`<span class="lf"><svg viewBox="0 0 40 40"><path d="${LEAF}"/></svg></span>`.repeat(TREE_STEP)}`; $('nums').appendChild(b.tree); b.treeV = b.leafV = null; }
+  const dmg = treeDmg(); if (b.treeV !== dmg) { b.treeV = dmg; b.tree.querySelector('b').textContent = dmg; popBadge(b.tree.firstChild, 1.8, 380); }
+  b.tree.classList.toggle('young', !dmg);
+  if (b.leafV !== T.n) { // one leaf lights up per Nature cast; with all of them the attack goes up and they start again
+    const first = b.leafV == null, lit = T.n % TREE_STEP, all = [...b.tree.querySelectorAll('.lf')]; b.leafV = T.n;
+    if (first || lit) all.forEach((l, i) => l.classList.toggle('on', i < lit)); else { all.forEach(l => l.classList.add('on')); setTimeout(() => all.forEach((l, i) => l.classList.toggle('on', i < (P.tree?.n || 0) % TREE_STEP)), 700); }
+    if (!first) popBadge(all[(lit || TREE_STEP) - 1], 1.9, 380);
+  }
+  b.tree.style.setProperty('--c', LEAF_COL[T.el || 'nature']);
+  vtmp.set(T.x, 0, T.z + 0.4).project(camera);
+  b.tree.style.transform = `translate(${(vtmp.x * 0.5 + 0.5) * w}px,${(-vtmp.y * 0.5 + 0.5) * h}px) translate(-50%,-30%)`;
 }
 function updateBadges() {
   const w = innerWidth, h = innerHeight;
@@ -4325,7 +4769,7 @@ function updateIntents() {
     if (e.turn != null) { kind = { hexer: 'hex', ink: 'ink', leech: 'drain' }[e.type] || 'atk'; fill = 1 - Math.max(0, e.turn) / e.turnLen; }
     else if (e.bigLeft > 0) { kind = 'big'; fill = 1 - e.bigLeft / e.bigLen; }
     else if (BOSS_INTENT[e.type]) ({ kind = null, fill = 0 } = BOSS_INTENT[e.type](e) || {});
-    else if (e.type === 'knight' && e.state === 'wind') { kind = 'atk'; fill = 1 - e.st / 0.8; }
+    else if (['knight', 'keeperTear', 'keeperTwin'].includes(e.type) && e.state === 'wind') { kind = 'atk'; fill = 1 - e.st / 0.8; }
     else if (e.type === 'shield' && e.cd < 1 && Math.hypot(P.x - e.x, P.z - e.z) < 3) { kind = 'atk'; fill = 1 - Math.max(0, e.cd); }
     else if (e.def.intent) { const ri = rosterIntent(e); if (ri) [kind, fill] = ri; }
     if (!e.intentEl) { e.intentEl = document.createElement('div'); e.intentEl.className = 'intent'; $('nums').appendChild(e.intentEl); }
@@ -4346,7 +4790,7 @@ function enemyShot(x, z, dx, dz, speed, dmg, color) {
   const o = new THREE.Mesh(G.sphLo, add(color, 0.7)); o.scale.setScalar(1.8); mesh.add(o);
   mesh.scale.setScalar(0.17); mesh.position.set(x, 0.8, z); scene.add(mesh);
   const b = { mesh, x, z, vx: dx * speed, vz: dz * speed, dmg, life: 5, color };
-  shots.push(b);
+  b.from = acting; shots.push(b);
   return b;
 }
 
@@ -4628,6 +5072,7 @@ function rosterIntent(e) {
     case 'twinFire': case 'twinIce':
       if (e.revive) return ['revive', 1 - e.revive.t / 5];
       return e.state === 'wind' ? ['atk', 1 - e.st / e.windLen] : null;
+    case 'keeperLine': return e.state === 'aim' ? ['atk', 1 - e.st / e.windLen] : null;
     case 'mimic': return e.state === 'wind' ? ['atk', 1 - e.st / 0.6] : e.state === 'bite' ? ['atk', 1 - e.st / 0.5] : null;
   }
   return null;
@@ -4710,6 +5155,40 @@ function keepRange(e, dt, dx, dz, d, near, far, sp, side, k = 2.5) {
   e.vx += (tx - e.vx) * k * dt; e.vz += (tz - e.vz) * k * dt;
 }
 Object.assign(upd, {
+  keeperTear(e, dt, dx, dz, d) { e.model.ring.rotation.z += dt * 0.5; upd.knight(e, dt, dx, dz, d); },
+  // Charges like a knight; at half health a second one steps out of it, and they share what is left.
+  keeperTwin(e, dt, dx, dz, d) {
+    e.model.ring.rotation.z += dt * 0.5;
+    if (!e.split && e.hp <= e.maxHp / 2 && e.hp > 1) {
+      const px = -dz / d, pz = dx / d, hp = Math.ceil(e.hp / 2) + 2, c = spawnEnemy('keeperTwin', e.x - px * 1.4, e.z - pz * 1.4);
+      for (const o of [e, c]) { o.split = true; o.hp = hp; o.maxHp = hp; o.model.g.scale.setScalar(1); o.r = 0.65; o.bigCd = 99; }
+      e.vx = px * 8; e.vz = pz * 8; c.cd = 2.6; e.cd = 1.2; e.bigLeft = 0; e.state = 'move';
+      banner('Two of them!', ''); sfx('ward'); ringFx(e.x, e.z, 4, CIRCLES.twincircle.color, 0.6);
+    }
+    upd.knight(e, dt, dx, dz, d);
+  },
+  // Keeps its distance and fires along a line it shows first. The same line is fired a second time.
+  keeperLine(e, dt, dx, dz, d) {
+    const m = e.model; e.t += dt; e.cd -= dt; m.ring.rotation.z += dt * 0.5;
+    m.body.position.y = 0.9 + Math.sin(e.t * 3) * 0.1; m.wings.forEach(w => { w.rotation.y = w.userData.side * (0.6 + Math.sin(e.t * 14) * 0.5); });
+    if (e.state === 'move') {
+      const fl = flank(e); keepRange(e, dt, dx, dz, d, fl ? 3 : 4.5, fl ? 4 : 8, e.def.speed, fl * 1.6 || (Math.sin(e.t * 0.5) > 0 ? 1 : -1));
+      if (e.cd > 0 || fl) return;
+      const base = Math.atan2(dz, dx), wide = e.hp < e.maxHp / 2;
+      e.dirs = (wide ? [-0.42, 0, 0.42] : [0]).map(o => [Math.cos(base + o), Math.sin(base + o)]);
+      e.state = 'aim'; e.st = e.windLen = 1; e.volley = 0;
+      for (const [x, z] of e.dirs) {
+        const line = new THREE.Mesh(G.plane, add(0xff2a14, 0.35)); line.rotation.x = -Math.PI / 2; line.rotation.z = Math.atan2(x, z) + Math.PI; line.scale.set(0.9, 14, 1); line.position.set(e.x + x * 7, 0.07, e.z + z * 7);
+        addFx(line, 2.1, (o, k) => { o.material.opacity = e.dead ? 0 : 0.2 + 0.3 * Math.abs(Math.sin(k * 20)); });
+      }
+      return;
+    }
+    e.vx *= 0.8; e.vz *= 0.8; e.st -= dt;
+    if (e.st > 0) return;
+    for (const [x, z] of e.dirs) for (let i = 0; i < 3; i++) enemyShot(e.x - x * i * 0.7, e.z - z * i * 0.7, x, z, 9, e.dmg, 0x8fd0ff);
+    sfx('zap'); m.ring.material.opacity = 1;
+    if (++e.volley < 2) e.st = e.windLen = 0.9; else { e.state = 'move'; e.cd = rand(2, 2.8); }
+  },
   splitter(e, dt, dx, dz, d) { upd.slime(e, dt, dx, dz, d); },
   splitling(e, dt, dx, dz, d) { upd.slime(e, dt, dx, dz, d); },
   thornback(e, dt, dx, dz, d) {
@@ -4981,7 +5460,7 @@ function tickBossTimers(dt, edt) {
     const b = bossTimers[i];
     if (b.room !== room || b.e?.dead) { bossTimers.splice(i, 1); continue; }
     b.t -= dt;
-    if (b.t <= 0) { bossTimers.splice(i, 1); b.fn(); }
+    if (b.t <= 0) { bossTimers.splice(i, 1); acting = b.e || null; b.fn(); acting = null; }
   }
   for (const s of shots) if (s.gear) s.mesh.userData.spin.rotation.y += edt * 9;
 }
@@ -5406,7 +5885,7 @@ function update(dt) {
   P.moving += (ml - P.moving) * Math.min(1, dt * 10);
   updateFacing(mx, mz, ml, dt);
   if (ml > 0.15 && run.tutorial && tut === 0) tutorialStep('move');
-  tickHand(dt);
+  tickHand(dt); tickCircles(dt); tickTree(dt); tickOrbs(dt); keepUi();
   rosterFrame(dt);
   updateElements(dt); updateGrowth(dt);
   P.inv -= dt; P.ward -= dt;  P.slashCd -= dt; P.chrono -= dt; if (P.freeCast > 0) P.freeCast -= dt; if (P.inkT > 0) P.inkT -= dt; if (P.overT > 0) P.overT -= dt; if (P.hasteT > 0) P.hasteT -= dt; if (P.focusT > 0) { P.focusT -= dt; gainMp(P.focusRate * dt); } P.slashT = Math.max(0, P.slashT - dt * 4); P.castT = Math.max(0, P.castT - dt * 3);
@@ -5435,7 +5914,7 @@ function update(dt) {
   h.armR.rotation.z = P.slashT > 0 ? -0.8 * P.slashT : 0;
   h.gem.rotation.y += dt * 3;
   h.bow.rotation.z = Math.sin(t * 8) * 0.15 * P.moving;
-  h.wardMesh.visible = P.ward > 0; if (P.ward > 0) { h.wardMesh.material.opacity = 0.18 + Math.sin(t * 10) * 0.06 + (P.ward < 1 ? Math.sin(t * 30) * 0.1 : 0); }
+  updateShell(dt, t);
   h.g.visible = !(P.inv > 0 && Math.sin(t * 40) > 0.3 && P.ward <= 0);
   if (Math.random() < 0.25) emit(P.x + h.g.position.x * 0 + Math.sin(h.g.rotation.y + 0.7) * 0.45, 1.65, P.z + Math.cos(h.g.rotation.y + 0.7) * 0.45, { n: 1, color: '#93f8ec', speed: 0.2, up: 0.4, life: 0.5, size: 0.18, grav: -0.5 });
   // waves
@@ -5468,7 +5947,7 @@ function update(dt) {
     if (e.burn > 0) { e.burn -= dt; e.burnTick -= dt; if (e.burnTick <= 0) burnTick(e); const hot = Math.min(heatLv(), 4); if (Math.random() < 0.3 + hot * 0.12) emit(e.x, 1, e.z, { n: 1, color: hot > 1 && Math.random() < 0.4 ? '#ffb35c' : '#f26419', speed: 0.5 + hot * 0.2, up: 1.5 + hot * 0.4, life: 0.4 + hot * 0.05, size: 0.3 + hot * 0.08, grav: -1 }); if (e.dead) continue; }
     const rx0 = e.x, rz0 = e.z;
     if (e.frozen > 0) { e.frozen -= dt; e.vx *= 0.8; e.vz *= 0.8; }
-    else { upd[e.type](e, dt, dx, dz, d); if (e.type !== 'knight' && e.type !== 'shield') e.model.g.rotation.y = Math.atan2(dx, dz); }
+    else { acting = e; upd[e.type](e, dt, dx, dz, d); acting = null; if (!['knight', 'shield', 'keeperTear', 'keeperTwin'].includes(e.type)) e.model.g.rotation.y = Math.atan2(dx, dz); }
     let slow = e.slowT > 0 ? 0.5 : 1; e.slowT -= dt;
     for (const zn of zones) if (zn.kind === 'blizzard' && Math.hypot(e.x - zn.x, e.z - zn.z) < zn.r) { slow = 0.4; if (!zn.hit?.has(e)) { (zn.hit ||= new Set()).add(e); crack(e); if (e.dead) break; } e.slowT = Math.max(e.slowT, 0.2); if (zn.glacier && !e.def.boss) e.frozen = Math.max(e.frozen, 0.3); }
     e.x += e.vx * dt * slow; e.z += e.vz * dt * slow;
@@ -5497,11 +5976,12 @@ function update(dt) {
     if (!dead && hitsWall(b.x, b.z)) dead = true;
     if (!dead && ((P.ward > 0 && rune('ward') === 'thorns') || P.mirrorT > 0) && Math.hypot(P.x - b.x, P.z - b.z) < (P.mirrorT > 0 ? 1.8 : 1.3)) {
       scene.remove(b.mesh); shots.splice(i, 1);
+      if (P.mirrorT > 0) { acting = b.from; mirrorBack(b.dmg, b.x, b.z); acting = null; continue; }
       const f = nearestEnemy(b.x, b.z, 20);
       if (f) { const dx = f.x - b.x, dz = f.z - b.z, dd = Math.hypot(dx, dz) || 1; launchFire(dx / dd, dz / dd, { dmg: b.dmg, splash: 0.8, speed: 12 }, f, { x: b.x, z: b.z, scale: 0.15 }); }
       continue;
     }
-    if (!dead && Math.hypot(P.x - b.x, P.z - b.z) < 0.55) { if (hurtPlayer(b.dmg) && b.hex) addHex(); dead = true; }
+    if (!dead && Math.hypot(P.x - b.x, P.z - b.z) < 0.55) { acting = b.from; if (hurtPlayer(b.dmg) && b.hex) addHex(); acting = null; dead = true; }
     if (dead) { scene.remove(b.mesh); shots.splice(i, 1); emit(b.x, 0.8, b.z, { n: 5, color: '#ff9989', speed: 2, life: 0.3, size: 0.2 }); }
   }
   updateFlights(dt);
@@ -5553,8 +6033,8 @@ function update(dt) {
   }
   // zones
   for (let i = zones.length - 1; i >= 0; i--) {
-    const zn = zones[i]; if (zn.kind === 'icewall' || zn.kind === 'bloom' || zn.kind === 'plant' || zn.kind === 'sigil') continue; // handled in updateElements
-    zn.t += dt; zn.tick -= dt;
+    const zn = zones[i]; if (zn.kind === 'icewall' || zn.kind === 'bloom' || zn.kind === 'sigil') continue; // handled in updateElements
+    zn.t += dt; zn.tick -= dt; hitTok = zn.tok || null;
     if (zn.kind === 'drain') {
       if (zn.tick <= 0) {
         zn.tick = DRAIN_TICK;
@@ -5590,6 +6070,7 @@ function update(dt) {
     if (zn.tick <= 0) { zn.tick = 0.5; for (const e of enemies) if (!e.dead && Math.hypot(e.x - zn.x, e.z - zn.z) < zn.r + e.r) hurtEnemy(e, zn.dmg, '#cceae5'); }
     if (zn.t >= zn.life) zones.splice(i, 1);
   }
+  hitTok = null;
   hud();
 }
 
@@ -5698,7 +6179,7 @@ Object.defineProperty(window.__spellbound, 'supers', { get: () => superCount });
 Object.defineProperty(window.__spellbound, 'zones', { get: () => zones });
 window.__spellbound.planFor = (n, lv = 1) => { const st = { ...stats(n, lv) }; return spellPlan(n, st, modFor(n, null), primeNow(n).pk); };
 Object.assign(window.__spellbound, { crack, breakIce, gainHeat, stats });
-window.__spellbound.keepCard = keepCard; window.__spellbound.rawHand = () => hand; window.__spellbound.padStrokes = () => pad.strokes.length; window.__spellbound.padDraw = () => pad.draw(); window.__spellbound.step = dt => update(dt);
+window.__spellbound.shell = shell; window.__spellbound.testFight = testFight; window.__spellbound.testCfg = testCfg; window.__spellbound.keepCard = keepCard; window.__spellbound.rawHand = () => hand; window.__spellbound.padStrokes = () => pad.strokes.length; window.__spellbound.padDraw = () => pad.draw(); window.__spellbound.step = dt => update(dt);
 window.__spellbound.setHand = (n, i = 0) => { if (hand) { hand.slots[i] = newCard(n); run.spells[n] ||= 1; hand.ver++; } };
 Object.defineProperty(window.__spellbound, 'inks', { get: () => inks.length });
 Object.defineProperty(window.__spellbound, 'room', { get: () => room });
