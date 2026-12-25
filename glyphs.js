@@ -275,6 +275,9 @@ export function awaitsMore(strokes, allowed) {
   const pts = [];
   strokes.forEach((s, id) => s.forEach(p => pts.push({ x: p.x, y: p.y, id })));
   if (pts.length < 6) return false;
+  // The shape alone decides, however messy: a card in hand has this base and needs more strokes.
+  const rec = recognizeRecipes(strokes, (allowed || Object.keys(RECIPES)).filter(n => RECIPES[n])), part = rec.__partial; delete rec.__partial;
+  if (part && part.cost <= 2.4 && part.cost <= Math.min(...Object.values(rec)) + 0.05) return true;
   const cloud = normalize(pts);
   return PREFIXES.some(t => t.strokes === strokes.length && (!allowed || allowed.includes(t.name)) && greedyMatch(cloud, t.cloud) <= STRICTNESS[t.name] * 1.5);
 }
@@ -351,6 +354,37 @@ function segX(p1, p2, p3, p4) {
   const t = ((p3.x - p1.x) * (p4.y - p3.y) - (p3.y - p1.y) * (p4.x - p3.x)) / d, u = ((p3.x - p1.x) * (p2.y - p1.y) - (p3.y - p1.y) * (p2.x - p1.x)) / d;
   return t > -0.15 && t < 1.15 && u > -0.15 && u < 1.15;
 }
+// Rushed drawings: wobbly sides, round corners and open ends still count.
+// What a closed stroke is, however stretched, slanted or rounded: the outline is first evened out to the same width in
+// every direction, then a square still bulges out 4 times and a triangle 3 times, while a circle or an oval doesn't.
+export function closedKind(stroke) {
+  const q = resample(stroke.map(p => ({ x: p.x, y: p.y, id: 0 })), 64), n = q.length;
+  let A = 0, mx = 0, my = 0, xx = 0, yy = 0, xy = 0;
+  for (let i = 0; i < n; i++) {
+    const a = q[i], b = q[(i + 1) % n], k = a.x * b.y - b.x * a.y;
+    A += k / 2; mx += (a.x + b.x) * k / 6; my += (a.y + b.y) * k / 6;
+    xx += (a.x * a.x + a.x * b.x + b.x * b.x) * k / 12; yy += (a.y * a.y + a.y * b.y + b.y * b.y) * k / 12;
+    xy += (a.x * b.y + 2 * a.x * a.y + 2 * b.x * b.y + b.x * a.y) * k / 24;
+  }
+  if (Math.abs(A) < 1e-9) return null;
+  mx /= A; my /= A; xx = xx / A - mx * mx; yy = yy / A - my * my; xy = xy / A - mx * my;
+  const u = Math.sqrt(xx), v = xy / u, w2 = yy - v * v;
+  if (!(u > 0) || !(w2 > xx * 0.01)) return null; // almost a line
+  const w = Math.sqrt(w2), ring = q.map(p => { const x = (p.x - mx) / u, y = (p.y - my - v * x) / w; return [Math.atan2(y, x), Math.hypot(x, y)]; }).sort((a, b) => a[0] - b[0]);
+  const M = 48, rad = [];
+  for (let i = 0, k = 0; i < M; i++) {
+    const t = -Math.PI + (i + 0.5) / M * 2 * Math.PI; while (k < n && ring[k][0] < t) k++;
+    const b = ring[k % n], a = ring[(k + n - 1) % n], d = (b[0] - a[0] + 2 * Math.PI) % (2 * Math.PI), e = (t - a[0] + 2 * Math.PI) % (2 * Math.PI);
+    rad.push(a[1] + (b[1] - a[1]) * (d > 0 ? Math.min(1, e / d) : 0));
+  }
+  const mean = rad.reduce((a, b) => a + b, 0) / M;
+  const bulge = k => { let c = 0, z = 0; rad.forEach((v, i) => { const t = (i + 0.5) / M * 2 * Math.PI; c += v * Math.cos(k * t); z += v * Math.sin(k * t); }); return 2 * Math.hypot(c, z) / M / mean; };
+  const b3 = bulge(3), b4 = bulge(4);
+  if (b3 > 0.125 && b3 > b4) return 'triangle';
+  if (b4 > 0.034) { boxFill(stroke); return boxFill.tilt > 0.6 ? null : 'square'; } // a square on its tip is another sign
+  return 'circle';
+}
+const endsMeet = (i, k) => i.len > 0 && i.chord < i.len * k;
 // Distance of one stroke to each base shape (lower = closer), with the square/circle/corner checks.
 const shapeCache = new WeakMap();
 function shapeDists(s) {
@@ -358,6 +392,14 @@ function shapeDists(s) {
   const cloud = normalize(s.map(p => ({ x: p.x, y: p.y, id: 0 }))), d = {};
   for (const t of SHAPE_T) { const v = greedyMatch(cloud, t.cloud); if (!(t.shape in d) || v < d[t.shape]) d[t.shape] = v; }
   const c = corners(s), inf = sInfo(s);
+  const kind = endsMeet(inf, 0.25) ? closedKind(s) : null;
+  if (kind) { // the shape is clear: no extra cost for its corners or an open end, and the other shapes move away
+    d.circle += kind === 'circle' ? -0.3 : 0.55; d.square += kind === 'square' ? -0.55 : 0.55; d.triangle += kind === 'triangle' ? 0 : 0.6;
+    d[kind] = Math.min(d[kind], 1.5); // rushed, but recognizable
+    d.zigzag += 0.6 + 0.25 * Math.max(0, 2 - c); d.wave += 0.6 + 0.15 * Math.max(0, c - 1);
+    shapeCache.set(s, { n: s.length, d });
+    return d;
+  }
   const fill = inf.closed ? boxFill(s) : 0, sq = inf.closed && (fill < 0.805 || boxFill.tilt < 0.45) ? Math.max(-1, Math.min(1, (fill - 0.805) / 0.04)) : 0;
   d.circle += 0.25 * Math.max(0, c - 1) + 0.55 * sq + (inf.closed ? 0 : 0.6);
   d.square += -0.55 * sq + (sq > 0.3 ? 0 : 0.2 * Math.abs(c - 4)) + (inf.closed ? 0 : 0.6);
@@ -412,7 +454,12 @@ function parseMarks(strokes) {
   const build = (B, ringStroke) => {
     const marks = [];
     if (ringStroke) marks.push({ t: 'ring', s: ringStroke.s });
-    for (const c of comps) { if (c === B || c === ringStroke) continue; const m = markOf(c, B); if (m) marks.push(m); }
+    for (const c of comps) {
+      if (c === B || c === ringStroke) continue;
+      const m = markOf(c, B); if (!m) continue;
+      if (c.kind === 'stroke' && !c.straight && c.diag > B.diag * 0.2 && inside(c, B, -0.2)) { m.over = true; m.s = c.s; }
+      marks.push(m);
+    }
     hyps.push({ base: B.s, marks });
   };
   const B = shapes[0];
@@ -439,10 +486,14 @@ function recipeCost(R, H, rival = false) {
       i = left.indexOf(best);
     }
     if (i < 0 && k === 'curl') i = left.findIndex(x => x.t === 'dot' && x.low);
+    // A second shape drawn too big, or over the edge of the first, is still the one inside it.
+    if (i < 0 && k === 'inner') { i = left.findIndex(x => x.s && x.t !== 'ring' && x.over); if (i >= 0) cost += 0.3; }
+    // A scribbled check mark can look like a loop and the other way round.
+    if (i < 0 && (k === 'check' || k === 'curl')) { i = left.findIndex(x => x.t === 'junk' || x.t === (k === 'check' ? 'curl' : 'check')); if (i >= 0) cost += 0.35; }
     if (i < 0) { miss++; continue; }
     if (rival && k === 'dot' && left[i].low) cost += 0.3;
     const got = left.splice(i, 1)[0];
-    if (arg) cost += 0.45 * Math.max(0, shapeDists(got.s)[arg] - 0.6);
+    if (arg) { const c = 0.45 * Math.max(0, shapeDists(got.s)[arg] - 0.6); cost += c > 0.6 ? 0.6 + (c - 0.6) * 0.15 : c; } // a messy second shape must not turn the card into the plain one
     if (k === 'inring') cost += 0.45 * Math.max(0, shapeDists(got.s).circle - 0.8);
     if (k === 'ring') cost += 0.6 * Math.max(0, shapeDists(got.s).circle - 0.8);
   }
@@ -535,6 +586,7 @@ export function isSlash(strokes) {
 // lifted finger) are joined, so lifting doesn't add a stroke. Open chains (a whip's tail) stay apart.
 function joinClosed(strokes) {
   if (strokes.length < 2 || strokes.some(s => s.length < 2)) return strokes;
+  if (strokes.some(s => { const i = sInfo(s); return i.diag > 20 && endsMeet(i, 0.25); })) return strokes; // whole shapes, not sides of one
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const s of strokes) for (const p of s) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
   const tol = Math.hypot(x1 - x0, y1 - y0) * 0.14, near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < tol;
