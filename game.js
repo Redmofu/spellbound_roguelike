@@ -121,7 +121,7 @@ function nearestSeen(x, z, max, exclude) { return nearestEnemy(x, z, max, new Se
 // Effect helpers --------------------------------------------------------
 function aimDir(t) { t = t && (aimPoint(t) || t); if (t) { const dx = t.x - P.x, dz = t.z - P.z, d = Math.hypot(dx, dz) || 1; return [dx / d, dz / d]; } return [P.fx, P.fz]; }
 function fireAt(s, t, o = {}) { const [dx, dz] = t && !t.dead ? aimDir(t) : o.dir || aimDir(null); launchFire(dx, dz, { dmg: s.dmg, splash: s.splash || 1.5, speed: 14 }, t, { scale: o.scale || 0.26, burn: o.burn, tok: castTok }); sfx('fire'); }
-function addBlock(n, time) { P.block = (P.ward > 0 ? P.block : 0) + n; P.ward = Math.max(P.ward, time); P.fortMax = Math.max(P.fortMax || 0, P.block); ringFx(P.x, P.z, 2.2, '#3d97f0', 0.4); sfx('ward'); }
+function addBlock(n, time) { P.block = (P.ward > 0 ? P.block : 0) + n; P.ward = Math.max(P.ward, time * BLOCK_LAST); P.fortMax = Math.max(P.fortMax || 0, P.block); ringFx(P.x, P.z, 2.2, '#3d97f0', 0.4); sfx('ward'); }
 function drawExtra() { if (!hand || !hand.queue.length) return; if (hand.slots.length <= HAND) hand.slots.push(hand.queue.shift()); hand.quick = Math.max(hand.quick || 0, 3); hand.ver++; }
 function refund(n) { setTimeout(() => { gainMp(n); num(P.x, 2.2, P.z, `+${n} MP`, '#f3e2d3'); }, 0); }
 function within(x, z, r) { return enemies.filter(e => !e.dead && Math.hypot(e.x - x, e.z - z) < r + e.r); }
@@ -132,6 +132,7 @@ function chill(e, t) { e.slowT = Math.max(e.slowT || 0, t); }
 // Ice: a card that Slows or Freezes an enemy leaves a Crack on it; the 3rd one Breaks for damage that rises with every Break.
 // Neither runs out during the fight; clearRoom() resets Heat, and Cracks belong to the enemy.
 const HEAT_STEP = 3, CRACKS = 3, BREAK_DMG = 5, BREAK_UP = 5;
+const cracksNeeded = () => has('icepick') ? CRACKS - 1 : CRACKS;
 const heatLv = () => state === 'room' ? Math.floor((P.heat || 0) / HEAT_STEP) : 0;
 const burnDmg = () => 1 + heatLv();
 const breakDmg = e => BREAK_DMG + BREAK_UP * (e.breaks || 0);
@@ -145,8 +146,8 @@ function gainHeat(n) {
 }
 function ignite(e, t, tok) {
   const heats = tok && !tok.heat;
-  if (e.dead) { // the hit killed it before it could burn: in the try-out the flame still counts
-    if (TEST_ON && heats) { tok.heat = true; heatFrom(e); gainHeat(1); }
+  if (e.dead) { // the hit killed it before it could burn: the flame still counts
+    if (heats) { tok.heat = true; heatFrom(e); gainHeat(1); }
     return;
   }
   e.burn = Math.max(e.burn, t);
@@ -158,7 +159,7 @@ function crack(e) {
   e.cracks = (e.cracks || 0) + 1;
   emit(e.x, 1, e.z, { n: 8, color: '#cceae5', speed: 3, life: 0.35, size: 0.2 });
   if (e.badge?.crk) popBadge(e.badge.crk, 1.5, 320);
-  if (e.cracks < CRACKS) return false;
+  if (e.cracks < cracksNeeded()) return false;
   breakIce(e); return true;
 }
 let breakSaid = 0;
@@ -209,7 +210,7 @@ function chainZap(first, dmg, n, color, onHit, missLen = 9) {
   let from = new THREE.Vector3(P.x, 1.6, P.z);
   sfx('zap');
   if (!first) return missBolt(color, missLen);
-  for (const cur of chainFrom(first, n)) {
+  for (const cur of chainFrom(first, n + moreChain(castTok?.el))) {
     const to = new THREE.Vector3(cur.x, 0.8, cur.z);
     boltFx(jagged(from, to), color); hurtEnemy(cur, dmg, color, 0, 0, 'zap!'); onHit?.(cur);
     from = to;
@@ -241,6 +242,7 @@ function mirrorBack(d, x = P.x, z = P.z, big = false) {
 // Block riders: what happens to the attacker when your block soaks a hit.
 function onBlockHit(soak) {
   guardPays();
+  if (has('manaplate')) { gainMp(1); num(P.x, 3.1, P.z, '+1 MP', '#7db9f5', true); }
   const m = P.wardMods; if (!m) return;
   const e = attacker(), near = nearestEnemy(P.x, P.z, 3);
   if (m.cap) m.store = (m.store || 0) + soak;
@@ -350,17 +352,21 @@ function howOf(base, marks) { const ws = marks.map(m => { const [k, a] = m.split
 const MARK_ICON = { dot: 'status', curl: 'cards', underline: 'block', check: 'mana', ring: 'area', tail: 'pierce', cross: 'status' };
 // Magic circles: drawn once, they lie under you until the fight ends and change a rule. No limit: copies add up,
 // but every circle takes a place in the deck. Keepers (mini bosses) give them.
-// In the try-out only, until Redmofu has played them. st: what an upgrade changes.
+// st: what an upgrade changes.
+// TEST_ON is for the next features to try: put them behind it, and only the Test version (or an address with #test) has them.
 const TEST_ON = /^Test version/.test(document.title) || location.hash === '#test';
+// Block lasts half as long again (Guard 4 s -> 6 s), so it outlives the pause between two enemy volleys (about 4.4 s).
+const BLOCK_LAST = 1.5, BLOCK_SOON = 2, BLOCK_THIN = 0.3;
+const TEAR_EVERY = 3; // Tearing Circle: this many cards tear for one free cast
 const CIRCLES = {
-  tearcircle: { el: 'neutral', rar: 'rare', name: 'Tearing Circle', cost: 3, base: 'circle', marks: ['inring', 'core:zigzag'], color: '#ff5b47', look: 'ward', aim: 'self', r: 2, st: L => ({ pow: 0.5 + L * 0.25 }), line: s => `This fight, a card that tears casts itself at ${s.pow * 100}% power.`, sub: 'Torn cards cast themselves', how: 'A big circle, a circle inside it, then a small zigzag in the middle' },
+  tearcircle: { el: 'neutral', rar: 'rare', name: 'Tearing Circle', cost: 3, base: 'circle', marks: ['inring', 'core:zigzag'], color: '#ff5b47', look: 'ward', aim: 'self', r: 2, st: L => ({ pow: 0.5 + L * 0.25 }), line: s => `This fight, every ${TEAR_EVERY}rd card that tears casts itself at ${s.pow * 100}% power.`, sub: `Every ${TEAR_EVERY}rd torn card casts itself`, how: 'A big circle, a circle inside it, then a small zigzag in the middle' },
   twincircle: { el: 'neutral', rar: 'rare', name: 'Twin Circle', cost: 3, base: 'circle', marks: ['inring', 'core:triangle'], color: '#ffc44d', look: 'ward', aim: 'self', r: 2, st: L => ({ mp: L }), line: s => `This fight, Perfect drawings cast twice${s.mp ? ` and give ${s.mp} MP` : ''}.`, sub: 'Perfect drawings cast twice', how: 'A big circle, a circle inside it, then a small triangle in the middle' },
   strokecircle: { el: 'neutral', rar: 'rare', name: 'One-Line Circle', cost: 3, base: 'circle', marks: ['inring', 'across'], color: '#8fd0ff', look: 'ward', aim: 'self', r: 2, st: L => ({ dmg: L }), line: s => `This fight, one-stroke spells hit once more${s.dmg ? `, for ${s.dmg} more damage` : ''}.`, sub: 'One-stroke spells hit once more', how: 'A big circle, a circle inside it, then a line through both' },
 };
 for (const [id, c] of Object.entries(CIRCLES)) c.fx = s => layCircle(id, s);
-if (TEST_ON) Object.assign(ECARDS, CIRCLES);
-// Try-out only: sets a whole group on fire and hardly hurts, so weak enemies live long enough to burn.
-if (TEST_ON) ECARDS.cinders = { el: 'fire', rar: 'uncommon', name: 'Cinders', cost: 2, base: 'circle', marks: ['check'], look: 'fireball', aim: 'target', r: 2.6, st: L => ({ dmg: 1, splash: 2.6, burn: 4 + L * 2 }), line: s => `Deal ${r0(s.dmg)} in a big burst. Burn ${s.burn} s.`, fx: (s, t) => fireAt(s, t, { burn: s.burn }) };
+Object.assign(ECARDS, CIRCLES);
+// Cinders sets a whole group on fire and hardly hurts, so weak enemies live long enough to burn.
+ECARDS.cinders = { el: 'fire', rar: 'uncommon', name: 'Cinders', cost: 2, base: 'circle', marks: ['check'], look: 'fireball', aim: 'target', r: 2.6, st: L => ({ dmg: 1, splash: 2.6, burn: 4 + L * 2 }), line: s => `Deal ${r0(s.dmg)} in a big burst. Burn ${s.burn} s.`, fx: (s, t) => fireAt(s, t, { burn: s.burn }) };
 ELEMS.lightning.theme = 'Charge makes every spell jump to more enemies';
 ELEMS.arcane.theme = 'Every few casts, a spell repeats for free';
 ELEMS.nature.theme = 'A tree grows beside you and copies your last element';
@@ -411,7 +417,9 @@ const LINKS = [
   { id: 'froststep', name: 'Frost Step', needs: [['blink'], ['frost', 'sentinel', 'blizzard']], desc: 'Blink ends with a small Frost Nova.' },
 ];
 const linked = id => run.links?.includes(id);
-const linkReady = l => !linked(l.id) && l.needs.every(g => g.some(s => run.spells[s]));
+// run.spells keeps a card that was removed from the deck, so runes and combos ask the deck itself.
+const inDeck = s => run.deck.some(c => cBase(c) === s);
+const linkReady = l => !linked(l.id) && l.needs.every(g => g.some(inDeck));
 
 // Primes: the spell you cast just before changes the next one.
 const PRIMES = {
@@ -434,9 +442,12 @@ function primesFrom(prev) {
   return Object.keys(run.spells).filter(n => n !== 'slash' && primeFor(prev, n)).map(n => [n, primeFor(prev, n)]);
 }
 
+// Ember Charm and Static Ring work on every card of their element.
+const elementPower = name => (has('ember') && elsOf(name).includes('fire') ? 1.35 : 1) * (has('static') && elsOf(name).includes('lightning') ? 1.25 : 1);
+const moreChain = els => has('static') && els?.includes('lightning') ? 2 : 0;
 // live: with what this fight has added so far (Heat). Card texts use the plain numbers.
 function stats(name, lv = run.spells[name] || 1, live = true) {
-  if (ECARDS[name]) { const st = ECARDS[name].st(lv - 1); if (live && name === 'guardflame') st.block += 2 * heatLv(); return st; }
+  if (ECARDS[name]) { const st = ECARDS[name].st(lv - 1); if (st.dmg) st.dmg *= elementPower(name); if (live && name === 'guardflame') st.block += 2 * heatLv(); return st; }
   const L = lv - 1, area = has('lens') ? 1.25 : 1, fire = has('ember') ? 1.35 : 1, zap = has('static') ? 1.25 : 1;
   switch (name) {
     case 'slash': return { dmg: 1 + L, range: 2.2 + L * 0.2, arc: 1.8, cd: 0.57 - L * 0.04 };
@@ -469,7 +480,11 @@ function stats(name, lv = run.spells[name] || 1, live = true) {
 // Never explain a keyword here; KEYWORDS does that in the box beside the card.
 function statLine(name, lv) {
   if (SPELLS[name].desc) return SPELLS[name].desc;
-  if (ECARDS[name]) return ECARDS[name].line(stats(name, lv, false));
+  if (ECARDS[name]) {
+    const st = stats(name, lv, false), more = moreChain(elsOf(name)); if (st.dmg) st.dmg = Math.round(st.dmg);
+    const line = ECARDS[name].line(st);
+    return !more ? line : name === 'jolt' ? `${line} Chain ${1 + more}.` : line.replace(/Chain (\d+)/, (_, n) => `Chain ${+n + more}`);
+  }
   const s = stats(name, lv, false), d = Math.round(s.dmg);
   switch (name) {
     case 'slash': return `Deal ${d} to close enemies. +1 MP per hit.`;
@@ -498,8 +513,10 @@ function statLine(name, lv) {
   }
 }
 
+const LOW_HP = 0.4, DIRE_HP = 0.2, BANDAGE = 2, CHARGE_STEP = 3;
+// el: only offered in runs with that element. Relics without it help every deck.
 const RELICS = [
-  { id: 'ember', name: 'Ember Charm', desc: 'Fireball and Meteor: +35% damage.', color: '#ff794a', price: 70 },
+  { id: 'ember', el: 'fire', name: 'Ember Charm', desc: 'Fireball and Meteor: +35% damage.', color: '#ff794a', price: 70 },
   { id: 'fang', name: 'Vampire Fang', desc: 'Every 4th slash hit: heal 1.', color: '#ff5441', price: 85 },
   { id: 'crystal', name: 'Mana Crystal', desc: '+4 max MP.', color: '#d9b8a8', price: 60 },
   { id: 'boots', name: 'Wind Boots', desc: 'Move 18% faster.', color: '#5fe8dc', price: 55 },
@@ -510,11 +527,30 @@ const RELICS = [
   { id: 'lens', name: 'Arcane Lens', desc: 'Spell areas +25%.', color: '#fed7d0', price: 75 },
   { id: 'phoenix', name: 'Phoenix Feather', desc: 'Revive once with half HP.', color: '#f9afa2', price: 110 },
   { id: 'bead', name: 'Meditation Bead', desc: 'MP refills twice as fast.', color: '#99ece1', price: 70 },
-  { id: 'static', name: 'Static Ring', desc: 'Lightning hits 2 more enemies, +25% damage.', color: '#d9fffa', price: 75 },
-  { id: 'frostheart', name: 'Frost Heart', desc: 'Double damage to Frozen enemies.', color: '#cceae5', price: 80 },
+  { id: 'static', el: 'lightning', name: 'Static Ring', desc: 'Lightning hits 2 more enemies, +25% damage.', color: '#d9fffa', price: 75 },
+  { id: 'frostheart', el: 'ice', name: 'Frost Heart', desc: 'Double damage to Frozen enemies.', color: '#cceae5', price: 80 },
   { id: 'quill', name: 'Quill of Haste', desc: 'Spells fire sooner after you draw.', color: '#ffdad4', price: 50 },
   { id: 'phantom', name: 'Phantom Blade', desc: 'A ghost blade hits the nearest enemy every 2 s.', color: '#c1f9f1', price: 95 },
 ];
+RELICS.push(
+  { id: 'inkpot', name: 'Ink Pot', desc: 'A Perfect drawing gives back 1 MP.', color: '#7db9f5', price: 85 },
+  { id: 'bookmark', name: 'Bookmark', desc: 'The card you Keep starts your next fight as a 5th card.', color: '#fe624f', price: 80 },
+  { id: 'hourglass', name: 'Cracked Hourglass', desc: `Below ${LOW_HP * 100}% HP: enemies at 30% speed for 4 s. Once per fight.`, color: '#b0d3fe', price: 85 },
+);
+RELICS.push(
+  { id: 'hotcoal', el: 'fire', name: 'Hot Coal', desc: `Start each fight with ${HEAT_STEP} Heat.`, color: '#ff794a', price: 85 },
+  { id: 'icepick', el: 'ice', name: 'Ice Pick', desc: 'Enemies Break at the 2nd Crack, not the 3rd.', color: '#5fe8dc', price: 95 },
+  { id: 'stormjar', el: 'lightning', name: 'Storm Jar', desc: `Start each fight with ${CHARGE_STEP} Charge.`, color: '#d9fffa', price: 90 },
+  { id: 'manaplate', el: 'arcane', name: 'Mana Plate', desc: 'Each hit you Block gives 1 MP.', color: '#3d97f0', price: 80 },
+  { id: 'oldroot', el: 'nature', name: 'Old Root', desc: 'Your tree starts each fight with 1 attack.', color: '#ffb3aa', price: 85 },
+  { id: 'lastdrop', name: 'Last Drop', desc: 'A card with 1 crystal left deals double damage.', color: '#ffd9d0', price: 95 },
+  { id: 'twocolor', name: 'Two-Color Ring', desc: 'A spell of another element than your last: +1 damage.', color: '#f2a59c', price: 90 },
+  { id: 'bandage', name: 'Bandage', desc: `Heal ${BANDAGE} after every fight.`, color: '#f3e6e2', price: 70 },
+  { id: 'satchel', name: 'Wide Satchel', desc: 'Choose from 4 reward cards, not 3.', color: '#d49c79', price: 75 },
+);
+RELICS.find(r => r.id === 'ember').desc = 'Fire spells: +35% damage.';
+RELICS.find(r => r.id === 'static').desc = 'Lightning spells: Chain +2, +25% damage.';
+RELICS.find(r => r.id === 'quill').desc = 'Spells fire sooner. Every 3rd spell gives back 1 MP.';
 const relicById = id => RELICS.find(r => r.id === id);
 
 const ENEMIES = {
@@ -547,7 +583,7 @@ Object.assign(ENEMIES, {
   keeperTwin: { name: 'Keeper of Twins', rule: 'Splits in two at half health', circle: 'twincircle', hp: 26, speed: 2.1, dmg: 3, r: 0.85, gold: 20, elite: true, intent: true, barY: 3 },
   keeperLine: { name: 'Keeper of One Line', rule: 'Every shot comes twice', circle: 'strokecircle', hp: 22, speed: 2.6, dmg: 2, r: 0.75, gold: 20, elite: true, intent: true, barY: 3 },
 });
-const BOSS_HP = TEST_ON ? 1.8 : 1; // the longer way makes much stronger decks
+const bossHp = () => mapRows() > 7 ? 1.8 : 1; // the longer way makes much stronger decks
 const KEEPERS = ['keeperTear', 'keeperTwin', 'keeperLine'];
 const keeperAlive = type => enemies.some(e => !e.dead && e.type === type);
 // A big version of a normal enemy in the colour of its circle, standing on it.
@@ -678,10 +714,11 @@ window.claude?.hot?.snapshot?.(() => ({ run: saved }));
 // =====================================================================
 // Map (Slay the Spire style: rows of nodes, branching paths, boss on top)
 // =====================================================================
-// The try-out has a longer way to the boss, with three rows where every path chooses between an elite (a relic)
+// The way to the boss is long, with three rows where every path chooses between an elite (a relic)
 // and a Keeper (a magic circle). depth(): how far along a row is on the old scale of 0 to 6, for the kinds of enemies.
-const ROWS = TEST_ON ? 12 : 7, COLS = 4, CHOICE_ROWS = TEST_ON ? [3, 6, 9] : [];
-const depth = row => TEST_ON ? Math.round(row * 6 / (ROWS - 1)) : row;
+const ROWS = 12, COLS = 4, CHOICE_ROWS = [3, 6, 9];
+const mapRows = () => run.map.nodes.find(n => n.type === 'boss').row; // a run saved before the longer way still has 7
+const depth = row => Math.round(row * 6 / (mapRows() - 1));
 function genMap() {
   const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
   const edges = new Set();
@@ -716,8 +753,7 @@ function genMap() {
     else if (r === ROWS - 1) type = 'rest';
     else if (CHOICE_ROWS.includes(r)) type = (c + flip[CHOICE_ROWS.indexOf(r)]) % 2 ? 'elite' : 'mini'; // neighbours differ: relic or circle
     else {
-      const w = TEST_ON ? [['fight', 50], ['event', 20], ['merchant', r >= 2 ? 14 : 0], ['rest', CHOICE_ROWS.includes(r + 1) && r > 3 ? 40 : r > 3 ? 8 : 0]]
-        : [['fight', 46], ['event', 24], ['elite', r >= 2 ? 15 : 0], ['merchant', r >= 2 ? 10 : 0], ['rest', r >= 3 && r < ROWS - 2 ? 8 : 0]];
+      const w = [['fight', 50], ['event', 20], ['merchant', r >= 2 ? 14 : 0], ['rest', CHOICE_ROWS.includes(r + 1) && r > 3 ? 40 : r > 3 ? 8 : 0]];
       let t = Math.random() * w.reduce((s, x) => s + x[1], 0);
       type = w.find(x => (t -= x[1]) < 0)[0];
     }
@@ -781,6 +817,8 @@ function sfx(k) {
     case 'ward': tone('sine', 300, 900, 0.35, 0.12); tone('triangle', 450, 1350, 0.35, 0.06); break;
     case 'block': tone('triangle', 520, 260, 0.14, 0.14); noise(0.08, 2600, 1200, 0.2, 3); break;
     case 'mirror': tone('sine', 1500, 2600, 0.18, 0.09); tone('sine', 2100, 3400, 0.22, 0.05, 0.05); noise(0.12, 4000, 7000, 0.12, 2); break;
+    case 'blocksoon': tone('triangle', 880, 660, 0.12, 0.07); tone('triangle', 880, 660, 0.12, 0.07, 0.18); break;
+    case 'blockend': tone('sine', 700, 220, 0.3, 0.09); break;
     case 'shatter': noise(0.35, 5000, 1500, 0.28, 1.2); for (let i = 0; i < 4; i++) tone('triangle', rand(1400, 2600), rand(500, 900), 0.12, 0.05, i * 0.05); break;
     case 'wall': noise(0.3, 260, 80, 0.5, 0.8); tone('sine', 130, 55, 0.25, 0.25); break;
     case 'gust': noise(0.45, 300, 2200, 0.4, 0.7); tone('sine', 160, 70, 0.3, 0.2); break;
@@ -1486,14 +1524,37 @@ const shell = (() => {
   }
   const gem = new THREE.MeshBasicMaterial({ color: 0xf3e2d3 });
   for (let i = 0; i < 4; i++) { const a = i / 2 * Math.PI, o = M(G.oct, gem, Math.sin(a) * 1.25, 0.9, Math.cos(a) * 1.25, 0.05); o.scale.set(0.24, 0.4, 0.24); gems.add(o); }
+  // the time left, as a ring on the floor that runs out (not for Fortress, which has no time limit)
+  const clock = part(), flat = (r0, r1, mat, y) => { const o = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 72, 1, Math.PI / 2, Math.PI * 2), mat); o.rotation.x = -Math.PI / 2; o.position.y = y; clock.add(o); return o; };
+  flat(1.12, 1.46, new THREE.MeshBasicMaterial({ color: 0x1f1414, transparent: true, opacity: 0.6, depthWrite: false }), 0.1);
+  clock.arc = flat(1.18, 1.4, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 0.12); clock.visible = false;
   g.visible = false; scene.add(g);
-  return { g, walls, mirrors, spikes, gems, col: '#f0e6e2', flash: 0, turn: 0, angle: 0, stab: 0, rise: 1, shown: '' };
+  return { clock, g, walls, mirrors, spikes, gems, col: '#f0e6e2', flash: 0, turn: 0, angle: 0, stab: 0, rise: 1, shown: '' };
 })();
+// How much of the Block is left, in time and in amount. Watching the values covers every card, potion and Super that gives Block.
+const blockLeft = { up: false, time: 0, full: 1, amount: 0, max: 1, soon: false, thin: false };
+function updateBlockLeft() {
+  const l = blockLeft, up = P.ward > 0 && P.block > 0;
+  if (!up) {
+    if (l.up && P.block > 0) { num(P.x, 2.2, P.z, 'Block gone', '#f0e6e2'); ringFx(P.x, P.z, 1.8, shell.col, 0.35); sfx('blockend'); } // time is up; a broken Block has its own effect
+    l.up = l.soon = l.thin = false; l.time = l.amount = 0; return;
+  }
+  if (P.ward > l.time) l.full = P.ward;
+  if (P.block > l.amount) l.max = P.block;
+  const soon = P.ward < BLOCK_SOON;
+  if (soon && !l.soon) sfx('blocksoon');
+  l.up = true; l.time = P.ward; l.amount = P.block; l.soon = soon; l.thin = Math.ceil(P.block) <= Math.ceil(l.max * BLOCK_THIN) && P.block < l.max;
+}
 function updateShell(dt, t) {
+  updateBlockLeft();
   const up = P.ward > 0 && P.block > 0, m = P.wardMods, s = shell, b = hero.wardMesh;
   s.flash = Math.max(0, s.flash - dt * 4); s.turn = Math.max(0, s.turn - dt * 2.5); s.stab = Math.max(0, s.stab - dt * 5); s.rise = Math.min(1, s.rise + dt * 5);
   b.visible = up;
   if (up) { b.material.color.set(s.col); b.material.opacity = 0.16 + Math.sin(t * 10) * 0.04 + s.flash * 0.45 + (P.ward < 1 ? Math.sin(t * 30) * 0.1 : 0); b.scale.setScalar(1.1 + s.flash * 0.12); }
+  const l = blockLeft, blink = l.soon && Math.sin((BLOCK_SOON - l.time) * 13) > 0; // about 2 blinks a second
+  s.clock.visible = up && l.full < Infinity;
+  if (s.clock.visible) { s.clock.arc.geometry.setDrawRange(0, 6 * Math.ceil(72 * clamp(l.time / l.full, 0, 1))); s.clock.arc.material.color.set(blink ? '#ff4a38' : s.col); }
+  if (up && l.soon) { b.material.color.set(blink ? '#ff4a38' : s.col); b.material.opacity = blink ? 0.3 : 0.1; }
   s.g.visible = true; s.g.position.set(P.x, 0, P.z);
   s.walls.visible = !!P.fort && up;
   if (s.walls.visible) {
@@ -1542,7 +1603,7 @@ function spawnEnemy(type, x, z) {
   const model = BOSS_MODELS[type] ? BOSS_MODELS[type]() : ROSTER_MODELS[type] ? ROSTER_MODELS[type]() : type === 'slime' ? makeSlime(run.floor >= 4 ? 0xfe7a68 : 0x00d6c7) : type === 'imp' ? makeImp() : type === 'wisp' ? makeWisp() : type === 'shield' ? makeKnight(true) : type === 'knight' ? makeKnight() : makeWitch();
   model.g.position.set(x, 0, z);
   scene.add(model.g);
-  const hp = Math.round(def.hp * (def.boss ? BOSS_HP : type === 'shade' ? 1 : scale));
+  const hp = Math.round(def.hp * (def.boss ? bossHp() : type === 'shade' ? 1 : scale));
   const e = { type, def, model, x, z, vx: 0, vz: 0, hp, maxHp: hp, r: def.r, t: rand(0, 2), cd: rand(1, 2.2), state: 'move', st: 0, frozen: 0, slow: 0, flash: 0, dmg: Math.round(def.dmg * (def.boss ? 1 : 1 + run.floor * 0.04)), barY: { slime: 1.2, imp: 1.6, knight: 2.4, witch: 0, wisp: 2.5, shield: 1.8 }[type], face: 0, slowT: 0, burn: 0, burnTick: 0 };
   if (def.barY != null) e.barY = def.barY;
   if (room?.kind !== 'boss' && TURN_REACH[type] && e.dmg) e.dmg += VOLLEY.dmg; // fewer attacks, so each one hurts more
@@ -1568,7 +1629,6 @@ function encounter(kind, row) {
   if (kind === 'mini') return keeperWaves(row);
   if (kind === 'elite') return rosterElite(depth(row));
   if (row === 0) return run.tutorial ? [['slime', 'slime'], ['slime', 'slime', 'imp']] : [['slime', 'slime', 'slime'], ['slime', 'imp']];
-  if (!TEST_ON) return rosterWaves(row);
   // the longer way stays brisk: every third fight or so is a quick one, a single bigger wave
   const waves = rosterWaves(depth(row)); if (Math.random() > 0.35 || run.test) return waves;
   return [[...waves[0], waves[1][0]]];
@@ -1692,6 +1752,10 @@ function hurtPlayer(d, big = false) {
       banner('Phoenix Feather!', 'You rise again'); emit(P.x, 0.5, P.z, { n: 50, color: '#f9afa2', speed: 6, up: 6, life: 1 }); ringFx(P.x, P.z, 5, '#f9afa2', 0.6);
     } else { run.hp = 0; gameOver(); }
   }
+  if (has('hourglass') && !P.hourglass && run.hp > 0 && run.hp < run.maxHp * LOW_HP) {
+    P.hourglass = true; P.chrono = Math.max(P.chrono, 4); sfx('ice');
+    padMsg('Cracked Hourglass', 'Enemies slow down for 4 s', '#b0d3fe'); ringFx(P.x, P.z, 6, '#b0d3fe', 0.7);
+  }
   hud();
   return true;
 }
@@ -1712,7 +1776,7 @@ function gainMp(v) { run.mp = Math.min(run.maxMp, run.mp + v); hud(); }
 function doSlash(dx, dz) {
   const s = stats('slash');
   if (P.slashCd > 0) return;
-  P.slashCd = s.cd;
+  P.slashCd = s.cd; learned('slash');
   if (has('whetstone') && (P.whet = !P.whet) === false) s.dmg *= 2;
   P.fx = dx; P.fz = dz; P.slashTurn = SLASH_TURN; P.slashT = 1; sfx('slash');
   const ang = Math.atan2(-dz, dx);
@@ -1874,7 +1938,7 @@ function layCircle(id, s) {
   sfx('ward'); shake(0.35, 0.4); ringFx(P.x, P.z, 7, col, 0.7); discFx(P.x, P.z, 2.6, col, 0.6, 0.5);
   emit(P.x, 0.3, P.z, { n: 50, color: col, speed: 3, up: 7, life: 0.9, size: 0.4 });
   num(P.x, 3.4, P.z, `${CIRCLES[id].name}${old ? ` x${old.n + 1}` : ''}`, col, 32, 1.6);
-  if (old) { old.n++; for (const k in s) old.s[k] += s[k]; old.t = 0; old.pulse = 1; return; } // a second copy makes the same circle stronger
+  if (old) { old.n++; for (const k in s) old.s[k] = id === 'tearcircle' ? Math.max(old.s[k], s[k]) + (old.n > 2 ? 0.25 : 0) : old.s[k] + s[k]; old.t = 0; old.pulse = 1; return; } // a second copy makes the same circle stronger
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: circlePic(id), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   mesh.rotation.x = -Math.PI / 2; mesh.renderOrder = 1; scene.add(mesh);
   P.circles.push({ id, n: 1, s: { ...s }, mesh, t: 0, pulse: 1 });
@@ -1896,7 +1960,7 @@ const circleFlash = c => { c.pulse = 1; };
 // Arcane: every 4th cast is repeated for free; Arcane casts shorten that to every 3rd, then every 2nd.
 // Nature: with a Nature card in your deck a sapling walks beside you from the start. It can't attack yet: every 2 Nature casts
 // give it 1 attack. Then it attacks by itself with the element you cast last.
-const CHARGE_STEP = 3, JUMP_POW = 0.5, JUMP_RANGE = 7, BEAT_AT = [4, 9], TREE_STEP = 2, TREE_CD = 3.2;
+const JUMP_POW = 0.5, JUMP_RANGE = 7, BEAT_AT = [4, 9], TREE_STEP = 2, TREE_CD = 3.2;
 const elsOf = name => { const sp = SPELLS[name]; return sp.pair ? sp.pair.split('+') : sp.el && sp.el !== 'neutral' ? [sp.el] : []; };
 const jumps = () => Math.floor((P.charge || 0) / CHARGE_STEP);
 const beatGap = () => 4 - BEAT_AT.filter(n => (P.arc || 0) >= n).length;
@@ -2007,9 +2071,18 @@ function tickOrbs(dt) {
 function clearTraits() { if (P.tree) scene.remove(P.tree.g); P.tree = null; P.arc = P.beat = 0; for (const o of orbs) o.visible = false; orbFlash = 0; }
 // Tearing Circle: these cards only make sense when you play them yourself.
 const NO_TEAR = [...ONCE, 'hex', 'shuffle', 'quick', 'blink'];
+// It counts the cards that tear; the one that fills the ring by the hero is cast. A 2nd copy of the circle makes that
+// every 2nd card, more copies add 25% power.
+const tearGap = c => Math.max(2, TEAR_EVERY + 1 - c.n);
 function tearCasts(worn) {
   const c = circleOn('tearcircle'); if (!c) return;
-  worn.filter(w => !NO_TEAR.includes(w.name)).forEach((w, i) => { setTimeout(() => circleFlash(c), 380 + i * 260); castAgain(w.name, w.up ? 2 : 1, c.s.pow, 380 + i * 260, `${SPELLS[w.name].name}!`); });
+  let k = 0;
+  for (const w of worn) {
+    if (NO_TEAR.includes(w.name)) continue;
+    c.tears = (c.tears || 0) + 1; if (c.tears < tearGap(c)) continue;
+    c.tears = 0; const at = 380 + k++ * 260;
+    setTimeout(() => circleFlash(c), at); castAgain(w.name, w.up ? 2 : 1, c.s.pow, at, `${SPELLS[w.name].name}!`);
+  }
 }
 // One-Line Circle: the first hit of a cast on each enemy lands a second time. hitTok: the cast whose damage is landing now.
 let hitTok = null;
@@ -2035,6 +2108,8 @@ function cast(name, grade = 'good', lvl, again = 0) { // again: the power of a r
   run.mp = run.test?.mp ? run.maxMp : Math.max(0, run.mp - cost); P.castT = 1; sfx('cast'); hud();
   castTok = { el: elsOf(name) }; if (circleOn('strokecircle') && oneStroke(name)) castTok.again = new Set();
   const s = { ...stats(name, lvl || 1) };
+  const twoColors = has('twocolor') && !again && castTok.el.length > 0 && P.lastEl && castTok.el.some(x => !P.lastEl.includes(x));
+  if (!again && castTok.el.length) P.lastEl = castTok.el; // Magic Bolt and Guard have no element and change nothing
   const power = again || (GRADE_POWER[grade] || 1) * mod.pow;
   if (s.dmg) s.dmg *= power;
   shapeStats(s, mod, sp);
@@ -2043,7 +2118,9 @@ function cast(name, grade = 'good', lvl, again = 0) { // again: the power of a r
   if (s.dmg && !sp.support) {
     if (P.empower > 0 && !again) { s.dmg *= 1.6; P.empower--; num(P.x, 2.6, P.z, 'Empowered!', '#ffae93'); }
     if (P.overT > 0) s.dmg *= 2;
+    if (!again && twoColors) { s.dmg += 1; num(P.x, 2.9, P.z, 'Two colors +1', '#f2a59c'); }
   }
+  if (P.lastDrop && !again && (s.dmg || name === 'slam')) { if (s.dmg) s.dmg *= 2; else s.mul *= 2; num(P.x, 3.3, P.z, 'Last Drop x2', '#ffd9d0', true); }
   if (grade === 'perfect') { shake(0.15, 0.15); emit(P.x, 1.5, P.z, { n: 24, color: '#f2a59c', speed: 5, up: 4, life: 0.6 }); }
   const now = performance.now() / 1000;
   const { prime, pk } = primeNow(name);
@@ -2097,7 +2174,7 @@ function cast(name, grade = 'good', lvl, again = 0) { // again: the power of a r
   }
   if (name === 'ward') {
     sfx('ward');
-    P.block = Math.max(P.ward > 0 ? P.block : 0, Math.round(s.block * power)); P.ward = Math.max(P.ward, s.time); // never less than what is already up
+    P.block = Math.max(P.ward > 0 ? P.block : 0, Math.round(s.block * power)); P.ward = Math.max(P.ward, s.time * BLOCK_LAST); // never less than what is already up
     // Perfect Block: Ward drawn in the last moment before a big attack lands.
     const nowT = performance.now() / 1000;
     let ready = false;
@@ -2182,7 +2259,7 @@ function cast(name, grade = 'good', lvl, again = 0) { // again: the power of a r
       for (const e of enemies) if (!e.dead && Math.hypot(e.x - zn.x, e.z - zn.z) < zn.r + e.r) { hurtEnemy(e, dmg, sp.color); if (name === 'frost' || name === 'blizzard' || name === 'chrono') e.frozen = 1.5; }
     }
   }
-  if (run.tutorial) tutorialStep('cast');
+  learned('draw');
   hud();
   return { prime: !!prime };
 }
@@ -2302,9 +2379,9 @@ class DrawSurface {
   // multi-stroke spell you can cast, wait much longer (a bit less if it is already a spell itself).
   waitFor(strokes) {
     const base = this.opts.delay(), allowed = this.opts.allowed?.();
-    if (!awaitsMore(strokes, allowed)) return base;
+    if (this.opts.hurry?.() || !awaitsMore(strokes, allowed)) return base;
     const done = recognize(strokes, allowed);
-    return base + (done && done.ok && done.grade !== 'rough' ? 300 : 650);
+    return base + (done && done.ok ? 420 : 650);
   }
   finish() {
     const strokes = this.strokes, slashFirst = this.slashFirst; this.strokes = []; this.draft = null; this.slashFirst = false; this.opts.onDraft?.(null);
@@ -2368,6 +2445,7 @@ const pad = new DrawSurface($('padzone'), $('pad'), {
   mask: p => inkMask(p), // Ink Sprite smudges swallow stroke points
   // Only spells in your hand (not hexes, not recharging) are candidates.
   allowed: () => { const l0 = hand ? [...new Set(hand.slots.filter(c => c && c.name !== 'hex' && c.cool <= 0).map(c => c.name))] : []; const l = bigIncoming() && run.spells.ward && !l0.includes('ward') ? [...l0, 'ward'] : l0; return l.length ? l : ['__none__']; },
+  hurry: () => state === 'room' && enemies.some(e => !e.dead && e.bigLeft > 0 && e.bigLeft < 1.4), // a Guard against a room-wide attack must not wait for a second stroke
   // While drawing: guess the spell, colour the trail and outline where it will land.
   onDraft: strokes => {
     if (!strokes || state !== 'room') { draftSpell = null; return null; }
@@ -2376,7 +2454,7 @@ const pad = new DrawSurface($('padzone'), $('pad'), {
     if (superMatches(strokes, res)) draftSpell = 'super';
     return draftSpell;
   },
-  onSlash: sl => { if (state === 'room') { doSlash(sl.dx, sl.dy); if (run.tutorial) tutorialStep('slash'); } },
+  onSlash: sl => { if (lesson && lesson.id !== 'slash') { padMsg('Follow the white line', '', '#fff3ee'); return; } if (state === 'room') { doSlash(sl.dx, sl.dy); } },
   // keep a slash's line on the pad if a hand card can start with a straight line (cross, plus, or a tail/underline mark drawn first)
   canFollow: () => state === 'room' && pad.opts.allowed().some(n => LINE_FIRST.includes(n) || RECIPES[n]?.marks.some(m => ['tail', 'underline', 'through'].includes(m))),
   onGlyph: (res, strokes, meta) => {
@@ -2389,7 +2467,8 @@ const pad = new DrawSurface($('padzone'), $('pad'), {
     if (!res.ok) { padMsg('The glyph fizzled', 'It did not look like any spell in your hand', '#fe8e7d'); sfx('fail'); return res; }
     // A room-wide attack is coming: a drawing that is close enough to a square counts as Ward.
     let r = P.inkT > 0 ? { ...res, grade: 'perfect' } : res;
-    if (bigIncoming() && run.spells.ward && r.name !== 'ward') { const w = r.ranked.find(([n]) => n === 'ward'); if (w && w[1] <= r.dist + 0.6 && w[1] <= 2.9) r = { ...r, name: 'ward', dist: w[1], grade: w[1] <= 1.8 ? 'good' : 'rough' }; }
+    // (not in place of another shield you drew in full, such as Fortress)
+    if (bigIncoming() && run.spells.ward && r.name !== 'ward' && !(r.ok && strokes.length > 1 && RECIPES[r.name]?.base === 'square')) { const w = r.ranked.find(([n]) => n === 'ward'); if (w && w[1] <= r.dist + 0.6 && w[1] <= 2.9) r = { ...r, name: 'ward', dist: w[1], grade: w[1] <= 1.8 ? 'good' : 'rough' }; }
     if (r.name === 'ward' && bigIncoming()) return { ...r, ok: emergencyWard(r.grade) };
     return { ...r, ok: castFromHand(r.name, r.grade) };
   },
@@ -2685,7 +2764,7 @@ function spellPlan(name, s, mod, pk) {
     const list = inFan(a);
     if (a.how === 'chain') {
       out.target = list[0] || null;
-      hit(chainFrom(out.target, a.n || (s.chains ? s.chains + (rune('lightning') === 'fork' ? 3 : 0) : s.n), 8));
+      hit(chainFrom(out.target, s.chains ? s.chains + (rune('lightning') === 'fork' ? 3 : 0) : (a.n || s.n) + moreChain(elsOf(name)), 8));
     } else if (a.how === 'line') {
       out.target = list[0] || null;
       const [dx, dz] = aimDir(out.target), on = onLine(dx, dz, a.range, a.width, a.over), got = a.first ? on.slice(0, 1) : on;
@@ -2907,6 +2986,13 @@ function closePeek() { if (!peek) return; peek = null; peekSlow = 1; $('peek').c
   window.addEventListener('pointerup', end, true); window.addEventListener('pointercancel', end, true);
 }
 
+// Relics that give MP back for a card cast from the hand.
+function castPays(grade) {
+  let n = 0;
+  if (has('inkpot') && grade === 'perfect') n++;
+  if (has('quill') && ++P.quill % 3 === 0) n++;
+  if (n) refund(n);
+}
 function castFromHand(name, grade = 'good') {
   const sp = SPELLS[name];
   if (!run.spells[name]) { padMsg(`${sp.name}?`, "You haven't learned this spell yet", '#f2a59c'); sfx('fail'); return false; }
@@ -2920,11 +3006,14 @@ function castFromHand(name, grade = 'good') {
     sfx('fail'); return false;
   }
   const lvl = hand.slots[i].up ? 2 : 1;
+  P.lastDrop = has('lastdrop') && hand.slots[i].wear === 1;
   const ok = cast(name, grade, lvl);
+  P.lastDrop = false;
   if (!ok) return false;
   const twin = grade === 'perfect' && !CIRCLES[name] && !['shuffle', 'quick'].includes(name) && circleOn('twincircle');
   if (twin) { for (let k = 1; k <= twin.n; k++) { setTimeout(() => circleFlash(twin), 300 * k); castAgain(name, lvl, 1, 300 * k, k > 1 ? 'Again!' : 'Twice!'); } if (twin.s.mp) refund(twin.s.mp); }
   if (P.echoNext) { P.echoNext = false; const ex = P.fx, ez = P.fz; setTimeout(() => { if (state !== 'room') return; const m = run.mp, [fx, fz] = [P.fx, P.fz]; run.mp = Math.max(m, sp.cost); P.fx = ex; P.fz = ez; cast(name, grade, lvl); P.fx = fx; P.fz = fz; run.mp = m; num(P.x, 2.6, P.z, 'Echo!', '#3d97f0', true); hud(); }, 280); }
+  castPays(grade);
   playCard(i, ONCE.includes(name));
   beatCast(name, lvl, twin ? twin.n : 0);
   if (CIRCLES[name]) padMsg(sp.name, CIRCLES[name].sub, CIRCLES[name].color);
@@ -2946,13 +3035,24 @@ function initHand() {
   hand = { slots: Array(HAND).fill(null), queue: shuffle(run.deck.map(newCard)), ver: 0 };
   // Tutorial: make sure a Fireball starts in hand, since the tip asks for a circle.
   if (run.tutorial) { const f = hand.queue.findIndex(c => c.name === 'fireball'); if (f >= HAND) hand.queue.unshift(...hand.queue.splice(f, 1)); }
+  const mark = has('bookmark') && run.marked ? hand.queue.findIndex(c => c.name === cBase(run.marked) && c.up === cUp(run.marked)) : -1;
+  const extra = mark >= 0 && hand.queue.length > HAND ? hand.queue.splice(mark, 1)[0] : null;
   refillHand();
+  if (extra) { extra.kept = true; hand.mark = extra.id; hand.slots.push(extra); }
+  run.marked = null;
   if (deckHas('nature')) plantTree();
 }
 function refillHand() {
   for (let i = 0; i < hand.slots.length; i++) if (!hand.slots[i] && hand.queue.length) hand.slots[i] = hand.queue.shift();
   while (hand.slots.length > HAND && !hand.slots[hand.slots.length - 1]) hand.slots.pop();
   hand.ver++;
+}
+// The Bookmark's 5th slot goes away with its card. What was drawn into it is next in line again.
+function closeMark() {
+  if (!hand.mark || hand.slots[HAND]?.id === hand.mark) return;
+  hand.mark = 0;
+  if (hand.quick > 0) return; // Quick Draw holds the slot open for its own casts
+  const [c] = hand.slots.splice(HAND, 1); if (c) hand.queue.unshift(c);
 }
 function playCard(i, burn = false) {
   const c = hand.slots[i]; hand.cast = c.id; const worn = wearHand(i);
@@ -2970,6 +3070,7 @@ function playCard(i, burn = false) {
     emit(P.x, 1.4, P.z, { n: 14, color: '#d8887b', speed: 3, up: 3, life: 0.5 });
   });
   blowAway(worn);
+  closeMark();
   refillHand();
   tearCasts(worn);
 }
@@ -3026,7 +3127,7 @@ function keepCard(i, quiet) {
   for (const o of hand.slots) if (o) o.kept = false;
   c.kept = on; sfx(on ? 'coin' : 'slash');
   if (!quiet) padMsg(on ? `${SPELLS[c.name].name} kept` : 'Let go', on ? 'It will not tear' : '', '#fff3ee');
-  if (run.inkTip) { run.inkTip = false; tip(''); }
+  if (on) learned('keep');
 }
 // The Keep button by the drawing thumb: it keeps the card that tears next. Tap again for the next card, after the last one it lets go.
 function keepNext() {
@@ -3075,7 +3176,7 @@ function handStat(id, lv) {
   const burn = ['flame', `${burnDmg()}`, hot]; // what Burn does a second; hot = raised by Heat, shown brighter
   const own = { mend: [['heal', `${Math.round(s.heal * 100)}%`]], focus: [['mana', `+${s.mp}`]], shuffle: [['cards', 'new']], empower: [['buff', `x${s.n}`]], haste: [['move', `${s.time}s`]], quick: [['cards', '5']], overcharge: [['buff', `${s.time}s`]],
     chrono: [['slow', `${s.time}s`]], coldsnap: [['slow', `${s.time}s`]], icewall: [['block', `${s.time}s`]], frostbloom: [['slow', `${s.time}s`]], wildfire: [['status', `${s.burn}s`]], overgrowth: [['slow', `${s.root}s`], ['heal', '']],
-    tearcircle: [['cards', `${s.pow * 100}%`]], twincircle: [['echo', 'x2']], strokecircle: [['target', '+1']],
+    tearcircle: [['cards', `${TEAR_EVERY}rd`]], twincircle: [['echo', 'x2']], strokecircle: [['target', '+1']],
     wildheat: [['flame', `+${s.heat / HEAT_STEP}`]], icebreak: [['area', `${BREAK_DMG}`]],
     slam: [['area', `${Math.round((s.mul || 0) * 100)}%`], ['block', '']], stormseed: [['summon', '1']], combust: [['area', `${n}+`]], frostfire: [['area', `${n + 2}`], burn], frost: [['area', `${n}`], ['slow', '']], blizzard: [['area', `${n}`], ['slow', '']], sentinel: [['summon', `${n}`], ['slow', '']],
     snare: [['pierce', `${n}`], ['slow', '']], seed: [['area', `${n}`], ['slow', '']], insight: [['area', `${n}`], ['cards', '']], drain: [['heal', ''], ['chain', `${n}`]], blink: [['move', ''], ['area', `${n}`]], flash: [['move', ''], ['pierce', `${n}`]],
@@ -3098,7 +3199,7 @@ function cardFace(el, c) {
   el.classList.toggle('empty', !c); el.classList.toggle('hexc', hex);
   el.querySelector('.slot').innerHTML = !c ? '' : spellCard(c.name, { hand: true, still: true, lv: c.up ? 2 : 1, title: cardTitle(c.up ? `${c.name}+` : c.name), gem: hex ? c.hex : null });
   if (!c) return;
-  if (hex) drawHex(el.querySelector('.gl')); else drawGlyph(el.querySelector('.gl'), c.name, false, INK);
+  if (hex) drawHex(el.querySelector('.gl')); else drawGlyph(el.querySelector('.gl'), c.name, false, INK, !el.classList.contains('next')); // the two next cards are too small for stroke numbers
   fitCards(el);
 }
 let handVer = -1;
@@ -3217,7 +3318,7 @@ function handUi() {
       nt.classList.toggle('hidden', !nx);
     }
     box.querySelector('.nexts .nx').classList.toggle('hidden', !hand.queue.length);
-    const ex = box.querySelector('.extra .nx'); if (ex) ex.textContent = hand.quick > 1 ? `${hand.quick} casts` : 'Last cast';
+    const ex = box.querySelector('.extra .nx'); if (ex) ex.textContent = hand.mark ? 'Bookmark' : hand.quick > 1 ? `${hand.quick} casts` : 'Last cast';
     if (moved) moveCards(before);
   }
   // Primes: cards the last spell would change glow gold and name the combo.
@@ -3273,7 +3374,32 @@ function hud() {
     pe.classList.remove('hidden'); pe.querySelector('i').style.transform = `scaleX(${1 - (nowT - lastCast.t) / PRIME_WINDOW})`;
   } else pe.classList.add('hidden');
 }
-function drawGlyph(cv, name, guides = true, ink = null) {
+// Stroke numbers of a hand card, for cards with 3 strokes or more: each stands on its own stroke, as in the deck list.
+// The place is the one that covers other strokes least, keeps the numbers apart and stays clear of the MP cost at the
+// upper left. In shares of the canvas; worked out once per card.
+const NUM_R = 0.1, numSpots = {};
+function strokeNumbers(name, strokes, at) {
+  if (numSpots[name]) return numSpots[name];
+  const line = strokes.map(st => st.flatMap(([x, y], j) => { // points close together along the stroke
+    const [a, b] = st[j - 1] || [x, y], n = Math.max(1, Math.ceil(Math.hypot(x - a, y - b) / 0.03));
+    return Array.from({ length: n }, (_, k) => [at(a + (x - a) * (k + 1) / n), at(b + (y - b) * (k + 1) / n)]);
+  })), out = [];
+  const far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  line.map((l, i) => [l.length, i]).sort((a, b) => a[0] - b[0]).forEach(([, i]) => { // the shortest stroke has the least choice
+    let best = null, low = Infinity;
+    // on the stroke, or touching it where the number would hide too much of a small one
+    const spots = line[i].flatMap(p => [p, ...Array.from({ length: 8 }, (_, k) => [p[0] + Math.cos(k * Math.PI / 4) * NUM_R * 1.1, p[1] + Math.sin(k * Math.PI / 4) * NUM_R * 1.1])]);
+    for (const p of spots) {
+      if (Math.min(...p) < NUM_R || Math.max(...p) > 1 - NUM_R) continue;
+      const over = line.reduce((n, l, j) => { const c = l.filter(q => far(p, q) < NUM_R * 1.15).length; return n + (j === i ? 25 * c / l.length : c); }, 0) + 6 * Math.min(...line[i].map(q => far(p, q))) / NUM_R;
+      const cost = over + far(p, line[i][0]) * 2 + out.reduce((n, o) => n + (o ? 60 * Math.max(0, NUM_R * 2.15 - far(p, o)) : 0), 0) + 40 * Math.max(0, 0.36 - far(p, [0, 0]));
+      if (cost < low) { low = cost; best = p; }
+    }
+    out[i] = best || line[i][0];
+  });
+  return numSpots[name] = out;
+}
+function drawGlyph(cv, name, guides = true, ink = null, numbers = false) {
   const g = cv.getContext('2d'), w = cv.width, h = cv.height, pad = w * 0.14, s = w - pad * 2;
   g.clearRect(0, 0, w, h); g.lineCap = g.lineJoin = 'round';
   const col = ink || SPELLS[name].color;
@@ -3300,6 +3426,13 @@ function drawGlyph(cv, name, guides = true, ink = null) {
       if (strokes.length > 1) { g.fillStyle = '#332929'; g.font = `${w / 11}px "Metal Mania", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(i + 1, pad + x * s, pad + y * s + 1); }
     }
   });
+  if (numbers && strokes.length > 2) {
+    g.shadowBlur = 0; g.font = `${w * NUM_R * 2}px "Metal Mania", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    strokeNumbers(name, strokes, v => (pad + v * s) / w).forEach(([x, y], i) => {
+      g.fillStyle = ink; g.beginPath(); g.arc(x * w, y * w, w * NUM_R, 0, 7); g.fill();
+      g.fillStyle = '#fff3ee'; g.fillText(i + 1, x * w, y * w + w * 0.012);
+    });
+  }
 }
 let bannerT = null;
 function banner(t, sub = '') {
@@ -3307,12 +3440,147 @@ function banner(t, sub = '') {
   clearTimeout(bannerT); bannerT = setTimeout(() => el.style.opacity = 0, 1600);
 }
 function tip(text) { const t = $('tip'); if (!text) return t.classList.add('hidden'); t.textContent = text; t.classList.remove('hidden'); }
-let tut = 0;
-function tutorialStep(ev) {
-  if (!run.tutorial) return;
-  if (tut === 0 && ev === 'move') { tut = 1; tip('Swipe on the right side to slash. Hits give you MP.'); }
-  else if (tut === 1 && ev === 'slash') { tut = 2; tip('Draw the shape on one of your cards. You turn to the marked enemy; your aim locks when you start drawing.'); }
-  else if (tut === 2 && ev === 'cast') { tut = 3; tip('Nice! Each cast burns your other cards. Tap Keep to save one.'); setTimeout(() => { if (tut === 3) tip(''); }, 7000); }
+// ---------- lessons: the first-fight tips ----------
+// The fight stands still while a lesson shows. Everything but the place to press is dimmed, an arrow points at it and a white
+// line shows the movement. Doing it (or "Got it") goes on, with time speeding up over a second so that nothing hits at once.
+// Each lesson shows once. Doing the thing unasked counts as learned. None starts during a drawing or before a room-wide hit.
+let lesson = null, lessonGap = 0, easeT = 0;
+const EASE = 1.1; // seconds until time runs at full speed again
+const tipsSeen = new Set();
+try { for (const id of JSON.parse(localStorage.getItem('spellbound.tips') || '[]')) tipsSeen.add(id); } catch { }
+function saveTips() { try { localStorage.setItem('spellbound.tips', JSON.stringify([...tipsSeen])); } catch { } }
+function sawTip(id) { if (!tipsSeen.has(id)) { tipsSeen.add(id); saveTips(); } }
+function tipOnce(id, text) { tip(tipsSeen.has(id) ? '' : text); sawTip(id); }
+const handTile = c => $('hand').querySelectorAll('.hc')[hand.slots.indexOf(c)];
+// The part of the drawing pad that no card covers.
+function padFree() {
+  const r = $('padzone').getBoundingClientRect(), h = $('handbox').getBoundingClientRect();
+  return { left: r.left + 4, top: r.top + 4, right: r.right - 6, bottom: (h.top > r.top + 60 ? h.top : r.bottom) - 6 };
+}
+// due(): the thing to teach with, or null. spots(): where to press, the first one first. line(): the movement to copy.
+const LESSONS = {
+  move: {
+    zones: ['joyzone'], text: () => canHover.matches ? 'Drag here to move, or use WASD.' : 'Hold here and drag to move.',
+    due: () => ({}), spots: () => [$('joy').getBoundingClientRect()],
+    line: ([r]) => { const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2; return [[x, y], [x + 34, y - 34]]; },
+  },
+  draw: {
+    zones: ['padzone'], text: () => 'Draw this shape here to cast the card.',
+    due: () => {
+      if (!tipsSeen.has('move') || !enemies.some(e => !e.dead && Math.hypot(e.x - P.x, e.z - P.z) < 10)) return null;
+      const c = hand.slots.filter(c => c && c.name !== 'hex' && c.cool <= 0 && c.name !== 'ward' && canonical(c.name).length === 1 && stats(c.name).dmg > 0 && wholeMp() >= SPELLS[c.name].cost);
+      return c.find(x => x.name === 'fireball') || c[0] || null;
+    },
+    spots: c => [padFree(), handTile(c).getBoundingClientRect()],
+    line: ([r], c) => {
+      const w = r.right - r.left, h = r.bottom - r.top, s = Math.min(w * 0.8, h * 0.8, 260), x = r.left + (w - s) / 2, y = r.top + (h - s) / 2;
+      return canonical(c.name)[0].map(([a, b]) => [x + a * s, y + b * s]);
+    },
+  },
+  slash: {
+    zones: ['padzone'], text: () => 'Swipe here to slash. Each hit gives you MP.',
+    due: () => P.slashCd <= 0 && enemies.find(e => !e.dead && !e.def.noMelee && Math.hypot(e.x - P.x, e.z - P.z) - e.r < stats('slash').range - 0.2) || null,
+    spots: () => [padFree()],
+    // toward the enemy, as the slash goes the way you swipe
+    line: ([r], e) => {
+      const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2, dx = e.x - P.x, dz = e.z - P.z, d = Math.hypot(dx, dz) || 1, l = Math.min(r.right - r.left, r.bottom - r.top) * 0.36;
+      return [[x - dx / d * l, y - dz / d * l], [x + dx / d * l, y + dz / d * l]];
+    },
+  },
+  keep: {
+    zones: ['keepbtn'], text: () => 'This card tears on your next cast. Tap Keep to save it.',
+    due: () => hand.slots.some(c => c?.kept) ? null : hand.slots.find(c => c && c.name !== 'hex' && c.cool <= 0 && c.wear === 1) || null,
+    spots: c => [$('keepbtn').getBoundingClientRect(), handTile(c).getBoundingClientRect()],
+  },
+};
+function tickLessons(dt) {
+  if (run.test || room.cleared || lesson) return;
+  lessonGap -= dt;
+  if (lessonGap > 0 || pad.drawing() || peek || hitStop > 0 || bigIncoming()) return;
+  for (const id of Object.keys(LESSONS)) {
+    if (tipsSeen.has(id)) continue;
+    const what = LESSONS[id].due(); if (!what) continue;
+    lesson = { id, what, at: performance.now(), key: '' };
+    tip(''); $('banner').style.opacity = 0;
+    $('lesson').innerHTML = `<svg></svg><div class="say"><p>${LESSONS[id].text()}</p><button class="btn">Got it</button></div>`;
+    $('lesson').classList.remove('hidden'); lessonFrame();
+    return;
+  }
+}
+// The player did it, asked or not.
+function learned(id) {
+  if (run?.test) return;
+  sawTip(id);
+  if (lesson?.id === id) goOn();
+}
+function goOn() { sawTip(lesson.id); endLesson(); easeT = enemies.some(e => !e.dead) ? EASE : 0; lessonGap = 1.5; }
+function endLesson() { if (!lesson) return; lesson = null; $('lesson').classList.add('hidden'); $('lesson').innerHTML = ''; }
+function easeIn(raw) { if (easeT <= 0 || lesson || paused) return 1; easeT -= raw; return 1 - 0.8 * clamp(easeT / EASE, 0, 1); }
+function lessonFrame() {
+  hud(); keepUi();
+  if (moveVec()[2] > 0.15 && lesson.id === 'move') return learned('move');
+  const L = LESSONS[lesson.id], spots = L.spots(lesson.what), key = `${innerWidth},${innerHeight},${spots.map(r => `${r.left | 0},${r.top | 0},${r.right | 0},${r.bottom | 0}`)}`;
+  if (key === lesson.key) return;
+  // a trembling card moves by a pixel or two: only a real change is drawn again
+  const near = lesson.spots && lesson.size === `${innerWidth},${innerHeight}` && spots.every((r, i) => ['left', 'top', 'right', 'bottom'].every(k => Math.abs(r[k] - lesson.spots[i][k]) < 5));
+  if (near) return;
+  Object.assign(lesson, { key, spots, size: `${innerWidth},${innerHeight}` });
+  const pts = L.line?.(spots, lesson.what), say = $('lesson').querySelector('.say'), W = innerWidth, H = innerHeight;
+  const holes = spots.map(r => ({ left: r.left - 5, top: r.top - 5, right: r.right + 5, bottom: r.bottom + 5 }));
+  const box = placeSay(holes, say.offsetWidth, say.offsetHeight);
+  say.style.left = `${box.left}px`; say.style.top = `${box.top}px`;
+  const cut = r => { const c = 9; return `M${r.left + c} ${r.top}H${r.right}V${r.bottom - c}L${r.right - c} ${r.bottom}H${r.left}V${r.top + c}Z`; };
+  const path = pts && `M${pts.map(p => p.map(v => v.toFixed(1)).join(' ')).join('L')}`;
+  $('lesson').querySelector('svg').innerHTML = `<path class="dim" d="M0 0H${W}V${H}H0Z${holes.map(cut).join('')}"/>${holes.map(r => `<path class="rim" d="${cut(r)}"/>`).join('')}
+    ${path ? `<path class="way" d="${path}"/><path class="go" pathLength="1" d="${path}"/><circle class="dot" cx="${pts[0][0]}" cy="${pts[0][1]}" r="7"/>` : ''}${holes.map(r => arrowTo(box, r)).join('')}`;
+}
+// The shortest way between two boxes, as [x1, y1, x2, y2].
+function gapLine(a, b) {
+  const one = (a0, a1, b0, b1) => a1 < b0 ? [a1, b0] : b1 < a0 ? [a0, b1] : Array(2).fill((Math.max(a0, b0) + Math.min(a1, b1)) / 2);
+  const [x1, x2] = one(a.left, a.right, b.left, b.right), [y1, y2] = one(a.top, a.bottom, b.top, b.bottom);
+  return [x1, y1, x2, y2];
+}
+// Where the text goes: never over a place to press, with room for the arrows, and off the hero if it can.
+function placeSay(holes, w, h) {
+  const css = getComputedStyle($('lesson')), [top, right, bottom, left] = ['Top', 'Right', 'Bottom', 'Left'].map(k => parseFloat(css[`padding${k}`]) + 8);
+  vtmp.set(P.x, 0.8, P.z).project(camera); const hx = (vtmp.x * 0.5 + 0.5) * innerWidth, hy = (-vtmp.y * 0.5 + 0.5) * innerHeight;
+  let best = null, low = Infinity;
+  for (let y = top; y <= innerHeight - bottom - h; y += 6) for (let x = left; x <= innerWidth - right - w; x += 6) {
+    const b = { left: x, top: y, right: x + w, bottom: y + h };
+    let cost = Math.hypot(Math.max(0, x - hx, hx - b.right), Math.max(0, y - hy, hy - b.bottom)) < 34 ? 40 : 0;
+    holes.forEach((r, i) => { const [x1, y1, x2, y2] = gapLine(b, r), d = Math.hypot(x2 - x1, y2 - y1); cost += d < 1 ? 5000 : (d < 46 ? (46 - d) * 6 : d - 46) * (i ? 0.6 : 1); });
+    if (holes[1]) { const [x1, y1, x2, y2] = gapLine(b, holes[0]); for (let k = 0.1; k < 1; k += 0.2) { const x = x1 + (x2 - x1) * k, y = y1 + (y2 - y1) * k, r = holes[1]; if (x > r.left && x < r.right && y > r.top && y < r.bottom) cost += 60; } }
+    if (cost < low) { low = cost; best = b; }
+  }
+  return best || { left, top, right: left + w, bottom: top + h };
+}
+function arrowTo(box, r) {
+  const [x1, y1, x2, y2] = gapLine(box, r), d = Math.hypot(x2 - x1, y2 - y1); if (d < 16) return '';
+  const l = d - 8, head = Math.min(24, l * 0.6), a = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
+  return `<g transform="translate(${x1} ${y1}) rotate(${a})"><path class="arr" d="M2 -3L${l - head} -5L${l - head - 5} -15L${l} 0L${l - head - 5} 15L${l - head} 5L2 3Z"/></g>`;
+}
+// While a lesson shows, only its own place, the stick and "Got it" answer.
+{
+  const block = e => { e.stopImmediatePropagation(); e.preventDefault(); };
+  const mine = e => [...LESSONS[lesson.id].zones, 'joyzone'].some(id => $(id).contains(e.target));
+  for (const t of ['pointerdown', 'click']) addEventListener(t, e => {
+    if (!lesson) return;
+    if (e.target.closest?.('#lesson button')) { if (t === 'click') { block(e); if (performance.now() - lesson.at > 350) goOn(); } return; } // a tap meant for the fight must not close it
+    if (mine(e)) return;
+    block(e); const say = $('lesson').querySelector('.say'); say.classList.remove('nudge'); void say.offsetWidth; say.classList.add('nudge');
+  }, true);
+  addEventListener('keydown', e => {
+    if (!lesson) return;
+    if (e.key === 'Enter') { block(e); if (!e.repeat && performance.now() - lesson.at > 350) goOn(); return; }
+    if (e.key === ' ' && lesson.id !== 'slash' || /^[1-5]$/.test(e.key) && lesson.id !== 'keep') block(e);
+  }, true);
+}
+// A small arrow over the chest or the open door, so the text is needed only once.
+function markGoal() {
+  const el = $('goal'), to = state === 'room' && !paused && room ? room.chest ? [room.chest.position.x, 1.5, room.chest.position.z] : room.doorOpen ? [0, 1, -RH / 2] : null : null;
+  el.classList.toggle('hidden', !to); if (!to) return;
+  vtmp.set(...to).project(camera);
+  el.style.transform = `translate(${clamp((vtmp.x * 0.5 + 0.5) * innerWidth, 24, innerWidth - 24)}px,${clamp((-vtmp.y * 0.5 + 0.5) * innerHeight, innerHeight > innerWidth ? handBox?.bottom + 44 || 44 : 44, innerHeight - 20)}px)`;
 }
 function relicIcon(r, size = 32) {
   return `<svg class="icon" style="width:${size}px;height:${size}px" viewBox="0 0 40 40"><path d="M20 1.500L33 7 38.500 20 33 33 20 38.500 7 33 1.500 20 7 7Z" fill="#332929" stroke="${r.color}" stroke-width="2.5"/><path d="M20 7l9 9-9 17-9-17z" fill="${r.color}" opacity=".9"/><path d="M11 16h18M20 7l-4 9 4 17 4-17z" stroke="#332929" stroke-width="1.4" fill="none" opacity=".55"/></svg>`;
@@ -3393,9 +3661,9 @@ function titleScreen() {
   state = 'title'; controls(false); clearRoom(); buildRoom('fight'); P.x = 0; P.z = 4;
   show(`<h1 class="logo">Spellbound</h1>
     <p class="lead">Draw magic with your fingertip. Fight through the dungeon, build your spell deck, and defeat the boss that rules it.</p>
-    <div class="row"><button class="btn gold" id="start">Start a run</button><button class="btn ghost" id="how">How to play</button>${TEST_ON ? '<button class="btn ghost" id="test">Test mode</button>' : ''}</div>
+    <div class="row"><button class="btn gold" id="start">Start a run</button><button class="btn ghost" id="how">How to play</button><button class="btn ghost" id="test">Test mode</button></div>
     <button id="cred">Credits</button>`, true);
-  on('#start', () => elementPicker(els => { const first = !localStorage.getItem('spellbound.played'); newRun(els); run.tutorial = first; try { localStorage.setItem('spellbound.played', '1'); } catch { } tut = 0; openMap(); }));
+  on('#start', () => elementPicker(els => { const first = !localStorage.getItem('spellbound.played'); newRun(els); run.tutorial = first; try { localStorage.setItem('spellbound.played', '1'); } catch { } openMap(); }));
   on('#how', howTo);
   on('#cred', credits);
   on('#test', () => { saved = null; run = null; testMenu(); });
@@ -3435,17 +3703,18 @@ function howTo() {
     ${part('Elements', ['<b>Fire:</b> draw big for a bigger blast that costs more MP.', '<b>Lightning:</b> draw fast to hit harder.', '<b>Ice:</b> draw slowly to freeze longer.', 'Fire builds <b>Heat</b> and Ice builds <b>Cracks</b>: the longer the fight, the stronger they get.', '<b>Arcane:</b> missiles find the marked enemy and burst on cover. Wards leave a sigil trap around you.', '<b>Nature:</b> a tree walks beside you. Nature cards make it grow, and it attacks with the element you cast last.', 'Lightning builds <b>Charge</b>: every 3, all your spells jump once more.', 'Arcane repeats every 4th spell for free, and more often the more you use it.'])}
     ${part('Super and potions', ['You draw your own sigil at the start of a run.', 'When the Super bar is full, draw it to unleash both elements.', 'Tap a potion to drink it. You carry up to 3.'])}
     ${part('Keywords', KW_KEYS.map(k => `<b>${KEYWORDS[k][0]}:</b> ${KEYWORDS[k][2]}`))}
-    ${TEST_ON ? part('Magic circles', ['Draw one and it lies under you until the fight ends, changing a rule.', 'Keepers (yellow on the map) give them. Elites give relics.', 'No limit, and the same circle again makes it stronger. But each one fills a place in your deck.']) : ''}
+    ${part('Magic circles', ['Draw one and it lies under you until the fight ends, changing a rule.', 'Keepers (yellow on the map) give them. Elites give relics.', 'No limit, and the same circle again makes it stronger. But each one fills a place in your deck.'])}
     ${part('Big enemies', ['Red skull: an attack on the whole room. Draw Guard when the ring turns gold.', 'After it, a boss is open: slash for 2 extra MP a hit. A Perfect Block keeps it open longer.', 'A boss changes at the two marks on its bar.', `Against bosses, a Guard that stops an attack gives ${GUARD_MP} MP back.`, 'Wisps float too high to slash. Shield Knights block slashes from the front. Use spells.', 'Lightning interrupts the Hollow Knight\'s Shockwave.'])}
     </div><h2>First shapes</h2>
     <div class="deal">${list.map(s => s === 'slash' ? itemCard({ ...slashItem(), still: true }) : spellCard(s, { still: true })).join('')}</div>
-    <button class="btn" id="back">Back</button>`);
+    <div class="row"><button class="btn" id="back">Back</button><button class="btn ghost" id="tipsagain">Show the fight tips again</button></div>`);
   paintCards(scr);
+  on('#tipsagain', el => { tipsSeen.clear(); saveTips(); el.textContent = 'Tips will show in your next fight'; el.disabled = true; });
   on('#back', () => (run && state !== 'title') ? resumeFromBook() : titleScreen());
 }
 
 // ---------- map screen ----------
-const NODE_COL = { fight: '#b8a098', elite: '#a32921', ...(TEST_ON ? { mini: '#ffb35c' } : {}), merchant: '#f2a59c', event: '#f3e6e2', rest: '#e0564a', boss: '#d60d00' };
+const NODE_COL = { fight: '#b8a098', elite: '#a32921', mini: '#ffb35c', merchant: '#f2a59c', event: '#f3e6e2', rest: '#e0564a', boss: '#d60d00' };
 const NODE_NAME = { fight: 'Enemies', elite: 'Elite', mini: 'Keeper', merchant: 'Merchant', event: 'Unknown', rest: 'Rest site', boss: 'Boss' };
 const NODE_ICON = { fight: 'swords', elite: 'summon', merchant: 'coins', event: 'unknown', rest: 'flame' };
 // Icons centred on 0,0. The frame says the kind too: enemies a diamond, elites a spiked star, the rest a crystal.
@@ -3456,7 +3725,7 @@ const nodePulse = (t, r) => `<path d="${nodeShape(t, r + 5)}" fill="none" stroke
 // The path runs from the bottom to the boss at the top. It keeps a comfortable size, so #mapwrap scrolls; the rest stays.
 function drawMap() {
   const nodes = run.map.nodes, can = reachable();
-  const W = 400, rowH = 78, H = (ROWS + 1) * rowH + 64;
+  const W = 400, rowH = 78, H = (mapRows() + 1) * rowH + 64;
   const pos = n => [40 + (n.col + 0.5) * ((W - 80) / COLS) + n.jx, H - 40 - n.row * rowH + n.jy + (n.type === 'boss' ? 10 : 0)];
   let lines = '';
   for (const n of nodes) for (const id of n.next) {
@@ -3507,6 +3776,8 @@ function enterNode(id) {
 
 // ---------- rooms ----------
 function clearRoom() {
+  endLesson(); easeT = 0; lessonGap = 0.25;
+  if (hand && room?.cleared && run && has('bookmark')) { const c = hand.slots.find(c => c?.kept); run.marked = c ? c.name + (c.up ? '+' : '') : null; }
   sky.intensity = SKY; sun.intensity = SUN;
   for (const e of enemies) { e.badge?.el.remove(); e.badge?.side?.remove(); }
   for (const e of enemies) { scene.remove(e.model.g); }
@@ -3515,6 +3786,7 @@ function clearRoom() {
   for (const a of allies) scene.remove(a.model.g);
   for (const zn of zones) (zn.meshes || []).forEach(m => scene.remove(m));
   clearCircles(); clearTraits(); hitTok = null;
+  P.quill = 0; P.lastEl = null; P.lastDrop = false; P.hourglass = false;
   P.charge = 0; P.heat = 0; burnShown = 1; P.burnSpread = P.breakSpread = false; castTok = null; P.guardPay = false; P.wardMods = null; P.mirrorT = 0; P.fort = false; P.fortMax = 0; P.ward = 0; P.block = 0; shell.g.visible = false; acting = null; wardWas = 0;
   enemies = []; shots = []; bolts = []; zones = []; allies = []; pending = []; lastCast = null; lastBlink = null; hand = null; fx.length = 0; parts.length = 0; sprites.length = 0; flights = []; P.chrono = 0; P.freeCast = 0; P.inkT = 0; P.echoNext = false; P.stoneskin = false; P.empower = 0; P.overT = 0; P.hasteT = 0; P.focusT = 0;
   if (room?.chest) scene.remove(room.chest);
@@ -3523,8 +3795,8 @@ function clearRoom() {
   for (const e of enemies) e.intentEl = null;
 }
 // ---------- test mode ----------
-// For Redmofu, not for players: pick a deck and an opponent and fight right away. Only the try-out shows the
-// buttons, or any version opened with #test at the end of its address. A run in progress is kept and comes back.
+// For Redmofu, not for players: pick a deck and an opponent and fight right away. The title and
+// the Spellbook have the buttons. A run in progress is kept and comes back.
 const TEST_START = ['strike', 'strike', 'strike', 'strike', 'ward', 'ward', 'fireball', 'frost'];
 const TEST_DECKS = {
   both: { name: 'Fire + Ice', els: ['fire', 'ice'], deck: ['strike', 'strike', 'ward', 'ward', 'fireball', 'frost', 'kindle', 'kindle', 'lance', 'qfire', 'shard', 'shard', 'coldsnap', 'insight'], tip: 'Burning adds Heat to your flame. Ice cards add Cracks, and the 3rd Breaks.' },
@@ -3541,14 +3813,14 @@ const TEST_FIGHTS = {
   sparring: { name: 'Sparring', text: 'New attackers keep coming', kind: 'practice', row: 0, waves: Array.from({ length: 99 }, () => ['slime', 'slime', 'imp']) },
   early: { name: 'Early fight', text: 'Floor 1', kind: 'fight', row: 0 }, late: { name: 'Late fight', text: `Floor ${ROWS - 1}`, kind: 'fight', row: ROWS - 2 },
   knight: { name: 'Hollow Knight', text: 'Elite', kind: 'elite', row: 4, waves: [['knight']] }, golem: { name: 'Glyph Golem', text: 'Elite', kind: 'elite', row: 4, waves: [['golem']] }, twins: { name: 'Fire & Ice Twins', text: 'Elite', kind: 'elite', row: 4, waves: [['twinFire', 'twinIce']] },
-  ...(TEST_ON ? Object.fromEntries(KEEPERS.map(id => [id, { name: ENEMIES[id].name, text: 'Keeper', kind: 'mini', row: 3, waves: [[id]] }])) : {}),
+  ...Object.fromEntries(KEEPERS.map(id => [id, { name: ENEMIES[id].name, text: 'Keeper', kind: 'mini', row: 3, waves: [[id]] }])),
   ...Object.fromEntries(Object.entries(BOSSES).map(([id, b]) => [id, { name: b.name.replace(/^The /, ''), text: 'Boss', kind: 'boss', row: ROWS, waves: [[id]] }])),
 };
 const TEST_MAX = 30;
-let testCfg = { els: ['fire', 'ice'], deck: [...TEST_DECKS.both.deck], safe: true, mp: false };
+let testCfg = { els: ['fire', 'ice'], deck: [...TEST_DECKS.both.deck], safe: true, mp: false, relics: [] };
 try {
   const t = JSON.parse(localStorage.getItem('spellbound.test') || 'null');
-  if (t && Array.isArray(t.deck) && Array.isArray(t.els)) testCfg = { els: t.els.length === 2 && t.els.every(e => ELEMS[e]) ? t.els : testCfg.els, deck: t.deck.filter(c => SPELLS[cBase(c)] && SPELLS[cBase(c)].tier >= 0), safe: !!t.safe, mp: !!t.mp };
+  if (t && Array.isArray(t.deck) && Array.isArray(t.els)) testCfg = { els: t.els.length === 2 && t.els.every(e => ELEMS[e]) ? t.els : testCfg.els, deck: t.deck.filter(c => SPELLS[cBase(c)] && SPELLS[cBase(c)].tier >= 0), safe: !!t.safe, mp: !!t.mp, relics: (t.relics || []).filter(relicById) };
 } catch { }
 let testKept = null; // the real run, as it was on the map
 const testSave = () => { if (run?.test) run.test = testCfg; try { localStorage.setItem('spellbound.test', JSON.stringify(testCfg)); } catch { } };
@@ -3564,10 +3836,16 @@ function testMenu(resume, note = '') {
       <h3>Deck: ${testCfg.deck.length} cards</h3><div class="tchips">${Object.entries(TEST_DECKS).map(([id, d]) => chip('data-deck', id, d.name, '', d === now)).join('')}<button class="tchip edit" id="tedit"><b>${now ? 'Change cards' : 'My deck: change cards'}</b></button></div>
       <h3>Fight</h3><div class="tchips">${Object.entries(TEST_FIGHTS).map(([id, f]) => chip('data-fight', id, f.name, f.text)).join('')}</div>
       <h3>Help</h3><div class="tchips">${chip('data-opt', 'safe', `No damage: ${testCfg.safe ? 'on' : 'off'}`, '', testCfg.safe)}${chip('data-opt', 'mp', `Endless MP: ${testCfg.mp ? 'on' : 'off'}`, '', testCfg.mp)}</div>
+      <h3>Relics, from the next fight</h3><div class="tchips">${RELICS.map(r => chip('data-relic', r.id, r.name, r.desc, testCfg.relics.includes(r.id))).join('')}</div>
     </div>
     <div class="row">${resume ? '<button class="btn gold" id="tresume">Back to the fight</button>' : ''}<button class="btn ghost" id="tleave">${testKept ? 'Back to my run' : 'Title'}</button></div>`);
   on('[data-deck]', el => { const d = TEST_DECKS[el.dataset.deck]; testCfg.els = [...d.els]; testCfg.deck = [...d.deck]; testSave(); testMenu(resume, note); });
   on('[data-opt]', el => { testCfg[el.dataset.opt] = !testCfg[el.dataset.opt]; testSave(); testMenu(resume, note); });
+  on('[data-relic]', el => {
+    const id = el.dataset.relic, top = scr.querySelector('.body')?.scrollTop || 0;
+    testCfg.relics = testCfg.relics.includes(id) ? testCfg.relics.filter(x => x !== id) : [...testCfg.relics, id];
+    testSave(); testMenu(resume, note); const body = scr.querySelector('.body'); if (body) body.scrollTop = top;
+  });
   on('[data-fight]', el => testFight(el.dataset.fight));
   on('#tedit', () => testCards(() => testMenu(resume, note)));
   on('#tresume', () => resume());
@@ -3576,7 +3854,7 @@ function testMenu(resume, note = '') {
 // Every card of the game with a minus and a plus, one element at a time. Tap a name to read the card.
 let testTab = 'fire';
 function testCards(back) {
-  const tabs = [...ELEM_IDS, 'fusion', 'neutral'], ofTab = id => { const sp = SPELLS[id]; return sp.pair ? 'fusion' : ELEMS[sp.el] ? sp.el : 'neutral'; };
+  const tabs = [...ELEM_IDS, 'fusion', 'neutral', 'magic circles'], ofTab = id => { const sp = SPELLS[id]; return CIRCLES[id] ? 'magic circles' : sp.pair ? 'fusion' : ELEMS[sp.el] ? sp.el : 'neutral'; };
   const list = Object.keys(SPELLS).filter(id => SPELLS[id].tier > 0 && ofTab(id) === testTab).sort((a, b) => SPELLS[a].cost - SPELLS[b].cost);
   const count = id => testCfg.deck.filter(c => cBase(c) === id).length;
   show(`<h2>Test deck</h2><p>${testCfg.deck.length} cards${testCfg.deck.length >= TEST_MAX ? ', the most it can hold' : ''}. Tap a name to read the card.</p>
@@ -3599,8 +3877,9 @@ function testCards(back) {
 function testFight(id) {
   const f = TEST_FIGHTS[id];
   newRun(testCfg.els);
-  Object.assign(run, { test: testCfg, deck: [...testCfg.deck], tutorial: false, inkTip: false, potions: [], floor: f.row, gold: 0 });
+  Object.assign(run, { test: testCfg, deck: [...testCfg.deck], tutorial: false, potions: [], floor: f.row, gold: 0 });
   for (const c of run.deck) run.spells[cBase(c)] = 1;
+  testCfg.relics.forEach(addRelic);
   if (f.kind === 'boss') { run.boss = id; run.node = 'boss'; }
   if (f.kind === 'elite') eliteName = f.name;
   run.mp = run.maxMp;
@@ -3615,6 +3894,12 @@ function testOver(text) {
   setTimeout(() => { if (room === r && run?.test && state !== 'test') { paused = false; testMenu(null, `${text} after ${secs} s.`); } }, 1300);
 }
 
+// Relics that give an element's trait a head start.
+function startRelics() {
+  if (has('hotcoal')) { P.heat = HEAT_STEP; burnShown = burnDmg(); if (hand) hand.stale = true; }
+  if (has('stormjar')) P.charge = CHARGE_STEP;
+  if (has('oldroot')) { if (!P.tree) plantTree(); P.tree.n = TREE_STEP; }
+}
 function startRoom(kind, row, opts = {}) {
   clearRoom(); hideScreen();
   state = 'room'; paused = false;
@@ -3624,19 +3909,17 @@ function startRoom(kind, row, opts = {}) {
   room.waves = opts.waves || encounter(kind, row);
   room.bonusGold = opts.bonusGold || 0;
   room.waveT = 0.8;
-  initHand(); controls(true); hud();
+  initHand(); startRelics(); controls(true); hud();
   if (kind === 'boss') setupBossBar();
   else if (kind === 'elite') banner('Elite', eliteName || 'Hollow Knight');
   else if (kind === 'mini') { const k = ENEMIES[room.waves[0][0]]; banner(k.name, k.rule); }
   else if (room.waves.length === 1 && kind === 'fight') banner('Quick fight');
   else banner(kind === 'practice' ? 'Practice' : `Floor ${row + 1}`);
   calmT = VOLLEY.first;
-  if (run.inkTip == null && !run.tutorial) run.inkTip = true;
-  if (run.inkTip) tip('Each cast burns your other cards. Tap Keep to save one.');
-  if (run.tutorial) { tut = 0; tip('Hold the left side and drag to move.'); }
 }
 function roomCleared() {
   room.cleared = true;
+  if (has('bandage')) { const n = healPlayer(BANDAGE); if (n) num(P.x, 2.4, P.z, `+${n}`, '#5fe8dc', true); }
   if (run.test) { banner('Cleared!'); sfx('win'); testOver('Won'); return; }
   run.rooms++;
   banner('Room cleared!');
@@ -3654,7 +3937,7 @@ function roomCleared() {
   const at = freeSpot(0, -1, 0.8); c.position.set(at.x, 0, at.z); // the room centre, or the nearest free spot
   scene.add(c); room.chest = c;
   emit(at.x, 1, at.z, { n: 40, color: '#f2a59c', speed: 4, up: 5, life: 0.9 });
-  tip('Walk to the chest to claim your reward.');
+  tipOnce('chest', 'Walk to the chest to claim your reward.');
 }
 function openChest() {
   if (room.mimic) return springMimic();
@@ -3664,7 +3947,7 @@ function openChest() {
   run.gold += gold;
   rewardScreen(room.kind, gold);
 }
-function exitRoom() { room.doorOpen = true; tip('The door is open. Walk through it to continue.'); }
+function exitRoom() { room.doorOpen = true; tipOnce('door', 'The door is open. Walk through it to continue.'); }
 
 // ---------- rewards ----------
 function spellOption(name) {
@@ -3720,7 +4003,7 @@ function upgradeCardScreen(title, text, onPick, onBack) {
   on('.deal .spellc', el => { const c = list[+el.dataset.i]; pickCard(card(c), 'Upgrade', () => { upgradeCard(c); sfx('ward'); onPick(); }); });
   on('#back', onBack);
 }
-function runeChoices() { return shuffle(Object.keys(run.spells).filter(s => RUNES[s]).flatMap(s => RUNES[s].filter(r => rune(s) !== r.id).map(r => [s, r]))); }
+function runeChoices() { return shuffle(Object.keys(RUNES).filter(inDeck).flatMap(s => RUNES[s].filter(r => rune(s) !== r.id).map(r => [s, r]))); }
 // Runs an option. Learning a spell adds a card to the deck.
 function applyOption(o, done) {
   if (o.learn) addCard(o.learn); else o.apply();
@@ -3743,11 +4026,11 @@ function removeCardScreen(title, text, onPick, onBack) {
 }
 function relicOption(r) { return { ...relicItem(r), relic: r, apply: () => addRelic(r.id) }; }
 const unknown = list => list.filter(s => !run.spells[s]);
-const freeRelics = () => shuffle(RELICS.filter(r => !has(r.id)));
+const freeRelics = () => shuffle(RELICS.filter(r => !has(r.id) && (!r.el || run.elements.includes(r.el))));
 function rewardOptions(kind) {
   // Slay the Spire style: a fight gives gold and a pick of one card. Relics come from elites;
   // runes, auto-combos and upgrades come from shops, events and rest sites.
-  return cardChoices(3, kind === 'elite' ? 2.5 : 1).map(spellOption);
+  return cardChoices(has('satchel') ? 4 : 3, kind === 'elite' ? 2.5 : 1).map(spellOption);
 }
 // Rarity frame colours: common silver, uncommon blue, rare gold, fusion prismatic.
 function rarOf(id) { const sp = SPELLS[id]; if (!sp || id === 'slash' || id === 'hex') return ''; if (sp.pair) return 'fusion'; if (sp.rar === 'rare') return 'rare'; if (sp.rar === 'uncommon' || (sp.support && sp.tier === 2)) return 'uncommon'; return 'common'; }
@@ -3804,21 +4087,21 @@ const KEYWORDS = {
   perfectblock: ['Perfect Block', 'perfect block', 'Guard right before a big attack: no damage, hits back, full MP.'],
   perfect: ['Perfect', 'perfect', 'Neat drawing: 150% power.'],
   burn: ['Burn', 'burn(?:s|ing|ed)?', '1 damage a second, +1 for every 3 Heat.'],
-  heat: ['Heat', 'heat', `Every 3 make Burn hit 1 harder, all fight. +1 when a card Burns an enemy${TEST_ON ? ', or kills it with the hit' : ''}.`],
+  heat: ['Heat', 'heat', `Every 3 make Burn hit 1 harder, all fight. +1 when a card Burns an enemy, or kills it with the hit.`],
   crack: ['Crack', 'crack(?:s|ed)?', 'Ice cards that Slow or Freeze add 1. The 3rd Breaks.'],
   break: ['Break', 'breaks?', `Deals ${BREAK_DMG}, and ${BREAK_UP} more each time on that enemy.`],
   freeze: ['Freeze', 'freez(?:e|es|ing)|frozen', "Can't move or attack."],
   slow: ['Slow', 'slow(?:s|ed|ing)?', 'Half speed.'],
   root: ['Root', 'root(?:s|ed|ing)?', "Can't move, but can attack."],
   shock: ['Shock', 'shock', 'Next hit: +50% damage.'],
-  block: ['Block', 'block', 'Soaks damage for a few seconds.'],
+  block: ['Block', 'block', 'Soaks damage until used up or the ring at your feet runs out.'],
   charge: ['Charge', 'charge', '+1 per Lightning card. Every 3, all your spells jump once more, at 50%.'],
   again: ['Again', 'again!', 'Every 4th spell is cast again for free. Arcane cards make it every 3rd, then every 2nd.'], tree: ['Tree', 'tree', 'Starts without an attack. Every 2 Nature cards: +1. Hits with the element you cast last.'],
   chain: ['Chain', 'chains?', 'Jumps to nearby enemies. The number is how many it hits.'],
   pierce: ['Pierce', 'pierces?', 'Hits everyone in line.'],
   draw: ['Draw a card', 'draws? (?:a|1) card', '1 extra card in hand. It goes back after 2 casts.'],
   summon: ['Summon', 'summons?', 'Fights for you. Up to 3.'],
-  ...(TEST_ON ? { circle: ['Magic circle', 'magic circles?', 'Draw it once. It works until the fight ends. More of the same add up.'] } : {}),
+  circle: ['Magic circle', 'magic circles?', 'Draw it once. It works until the fight ends. More of the same add up.'],
   hex: ['Hex', 'hex(?:es)?', 'Clogs your hand. Cast 2 other spells to clear it.'],
 };
 // What each kind of item is; shown with its card.
@@ -3963,7 +4246,7 @@ function rewardScreen(kind, gold) {
     ${relics.map(r => `<button class="card found" data-kw="${kwKeys(r.desc, 'relic').join(' ')}">${lootRow(relicIcon(r, 44), 'Relic', r.name, r.desc)}</button>`).join('')}
     ${potion ? `<button class="card found" data-kw="${kwKeys(POTIONS[potion].desc, 'potion').join(' ')}">${lootRow(potionBottle(potion), 'Potion', POTIONS[potion].name, POTIONS[potion].desc)}</button>` : ''}
     <p>${kind === 'mini' ? 'Pick a magic circle for your deck.' : 'Pick a card for your deck.'}</p></div>
-    <div class="deal">${opts.map((o, i) => shopCard(optionCard(o, i))).join('')}</div><button class="btn ghost" id="skip">Skip</button></div>`, true);
+    <div class="deal"${opts.length > 3 ? ' style="--third:calc((var(--row) - 245px)/4)"' : ''}>${opts.map((o, i) => shopCard(optionCard(o, i))).join('')}</div><button class="btn ghost" id="skip">Skip</button></div>`, true);
   paintCards(scr);
   const loot = [...relics.map(relicItem), ...(potion ? [potionItem(potion)] : [])];
   scr.querySelectorAll('.found').forEach((el, i) => el.addEventListener('click', () => zoomCard(loot[i])));
@@ -3988,9 +4271,9 @@ function merchant() {
   stock.push(removal);
   const shelf = (name, want) => { const cards = stock.map((o, i) => !want(o) ? '' : o.sold ? '<div class="spellc gone"><span class="in">Sold</span></div>' : shopCard(optionCard(o, i))).join(''); return cards && `<section><h3 class="shelf">${name}</h3><div class="deal">${cards}</div></section>`; };
   const render = () => {
-    show(`<h2>Merchant</h2><p>You have <b style="color:var(--gold)">${run.gold} gold</b> and ${run.hp}/${run.maxHp} HP.</p>
+    show(`<h2>Merchant</h2><p>You have <b style="color:var(--ink)">${run.gold} gold</b> and ${run.hp}/${run.maxHp} HP.</p>
      <div class="shelves">${shelf('Cards', o => o.learn)}${shelf('Relics', o => o.face === 'relic')}${shelf(rc && lk ? 'Runes, combos' : rc ? 'Runes' : 'Combos', o => o.face === 'rune' || o.face === 'combo')}${shelf('Potions', o => o.potion)}</div>
-     <button class="card found svc" data-i="${stock.indexOf(removal)}" ${removal.sold || optionCard(removal).cant ? 'disabled' : ''}>${lootRow(`<span class="flame">${ico('flame')}</span>`, removal.sold ? 'Sold' : `Service · ${removal.price}g`, removal.title, removal.desc)}</button>
+     <button class="card found svc" data-i="${stock.indexOf(removal)}" ${removal.sold || optionCard(removal).cant ? 'disabled' : ''}>${lootRow(`<span class="flame">${ico('flame')}</span>`, removal.sold ? 'Sold' : 'Service · {cost}', removal.title, removal.desc).replace('{cost}', `<span class="cost${run.gold < removal.price ? ' no' : ''}">${removal.price}g</span>`)}</button>
      <div class="row"><button class="btn gold" id="leave">Leave</button><button class="btn ghost" id="book">Spellbook</button></div>`);
     paintCards(scr);
     on('.deal button.spellc, .svc', el => {
@@ -4142,7 +4425,7 @@ function spellbook(back) {
     ${page(`Combos: ${combosFound.size} of ${Object.keys(PRIMES).length} found`, `Cast two spells within ${PRIME_WINDOW} seconds, and the first changes the second.${hinted.length ? ` Try starting with ${hinted.join(' or ')}.` : ''}`)}
     <div class="cards">${Object.entries(PRIMES).filter(([k]) => combosFound.has(k)).map(([k, p]) => { const [a, b] = k.split('>'); return `<div class="card"><span class="k">${SPELLS[a].name} + ${b === '*' ? 'any spell' : SPELLS[b].name}</span><span class="t">${esc(p.name)}</span><span class="d">${kw(p.desc)}</span></div>`; }).join('')}</div>
     ${mine.length ? `<h2 ${small}>Relics, runes and auto-combos</h2><div class="deal">${mine.map(o => itemCard({ ...o, still: true })).join('')}</div>` : ''}
-    <div class="row"><button class="btn gold" id="close">Close</button><button class="btn ghost" id="snd">${muted ? 'Sound: off' : 'Sound: on'}</button>${prev === 'room' ? '<button class="btn ghost" id="quit">Abandon run</button>' : ''}${TEST_ON ? '<button class="btn ghost" id="test">Test mode</button>' : ''}</div>`);
+    <div class="row"><button class="btn gold" id="close">Close</button><button class="btn ghost" id="snd">${muted ? 'Sound: off' : 'Sound: on'}</button>${prev === 'room' ? '<button class="btn ghost" id="quit">Abandon run</button>' : ''}<button class="btn ghost" id="test">Test mode</button></div>`);
   on('#test', () => { bookReturn = null; paused = false; clearRoom(); testMenu(); });
   paintCards(scr);
   on('.deal button.spellc:not(.item)', el => zoomCard(bookCard(known.filter(x => x !== 'slash')[[...el.parentNode.children].indexOf(el) - 1])));
@@ -4151,7 +4434,7 @@ function spellbook(back) {
   on('#quit', () => { saved = null; titleScreen(); });
 }
 // Under an enlarged card of your own: what an upgrade would make of it, and its rune.
-const moreAbout = (id, lv) => { const r = rune(id) && RUNES[id].find(x => x.id === rune(id)); return [lv === 1 ? `<b>Upgraded:</b> ${upText(id)}` : '', r ? `<b>${esc(r.name)}:</b> ${kw(r.desc)}` : ''].filter(Boolean).join('<br>'); };
+const moreAbout = (id, lv) => { const r = rune(id) && RUNES[id].find(x => x.id === rune(id)); return [lv === 1 ? `<b>Upgraded:</b> ${upText(id)}` : '', id === 'tearcircle' ? '<b>2nd copy:</b> every 2nd card. More copies: +25% power.' : '', r ? `<b>${esc(r.name)}:</b> ${kw(r.desc)}` : ''].filter(Boolean).join('<br>'); };
 // ---------- your deck: every card you own now, from any screen or mid-fight (pauses) ----------
 const deckOpen = () => !$('deck').classList.contains('hidden');
 function deckButton() {
@@ -4163,11 +4446,14 @@ function openDeck() {
   if (!run || deckOpen() || (state === 'room' && paused)) return;
   const d = $('deck'), fight = state === 'room';
   if (fight) { paused = true; pad.cancel(); controls(false); }
-  const list = [...new Set(run.deck)].sort((a, b) => SPELLS[cBase(a)].cost - SPELLS[cBase(b)].cost || a.localeCompare(b));
+  // magic circles stand first, under their own heading
+  const isCircle = c => !!CIRCLES[cBase(c)];
+  const list = [...new Set(run.deck)].sort((a, b) => isCircle(b) - isCircle(a) || SPELLS[cBase(a)].cost - SPELLS[cBase(b)].cost || a.localeCompare(b));
   const cards = list.map((c, i) => { const id = cBase(c), lv = cUp(c) ? 2 : 1, n = run.deck.filter(x => x === c).length;
     return { i, learn: id, title: cardTitle(c), count: n, lv, extra: moreAbout(id, lv) }; });
+  const rings = list.filter(isCircle).length, deal = part => `<div class="deal">${part.map(shopCard).join('')}</div>`;
   kwTip(null);
-  d.innerHTML = `<div class="wrap"><div class="row deckhead"><h2>Your deck: ${run.deck.length} cards</h2><button class="btn gold" id="deckclose">Close</button></div><div class="body"><div class="deal">${cards.map(shopCard).join('')}</div></div></div>`;
+  d.innerHTML = `<div class="wrap"><div class="row deckhead"><h2>Your deck: ${run.deck.length} cards</h2><button class="btn gold" id="deckclose">Close</button></div><div class="body">${rings ? `<h3 class="decksec">Magic circles</h3>${deal(cards.slice(0, rings))}<h3 class="decksec">Spells</h3>` : ''}${deal(cards.slice(rings))}</div></div>`;
   d.classList.remove('hidden'); paintCards(d);
   d.querySelectorAll('.deal .spellc').forEach((el, i) => el.addEventListener('click', () => zoomCard(cards[i])));
   $('deckclose').onclick = () => { kwTip(null); d.classList.add('hidden'); d.innerHTML = ''; if (fight) { paused = false; controls(true); } else startFx(scr); };
@@ -4613,8 +4899,9 @@ function crackChip(e) {
     b.crk.innerHTML = `<svg viewBox="0 0 40 40"><g class="left"><path d="${ICE.left}"/></g><g class="right"><path d="${ICE.right}"/></g><g class="mid"><path d="${ICE.mid}"/><path class="lit" d="M20 2L13 15L14 38L19 38Z"/><path class="split s1" d="M11 15L17 11L16 17L22 13"/><path class="split s2" d="M29 17L23 20L26 23L19 27"/></g></svg><b></b>`;
     chipHome(e).insertBefore(b.crk, e.def.boss ? null : b.heart); popBadge(b.crk, 1.5, 320);
   }
-  if (b.crk.dataset.n !== `${e.cracks || 0}`) b.crk.dataset.n = e.cracks || 0;
-  chipText(b.crk, e.cracks === CRACKS - 1 ? `-${breakDmg(e)}` : ''); // only when the next Crack Breaks, and below the ice: the build-up must stay visible
+  const gone = e.cracks ? e.cracks + CRACKS - cracksNeeded() : 0; // spikes snapped off: always one left before the Break
+  if (b.crk.dataset.n !== `${gone}`) b.crk.dataset.n = gone;
+  chipText(b.crk, gone === CRACKS - 1 ? `-${breakDmg(e)}` : ''); // only when the next Crack Breaks, and below the ice: the build-up must stay visible
 }
 // The third Crack: the pieces fly off the badge, then the ice grows back whole with the next, higher number.
 function iceBurst(e) {
@@ -4661,28 +4948,33 @@ let heroB = null;
 function makeHeroBadge() {
   const el = document.createElement('div');
   el.className = 'badge hero';
-  el.innerHTML = `<span class="blk hidden"><svg viewBox="0 0 40 40"><path d="${SHIELD}"/></svg><b></b></span><span class="hp"><svg viewBox="0 0 40 40"><clipPath id="hchero"><path d="${HEART}"/></clipPath><path class="empty" d="${HEART}"/><g clip-path="url(#hchero)"><rect width="40" height="40"/></g><path class="edge" d="${HEART}"/></svg><b></b></span>`;
+  el.innerHTML = `<span class="blk hidden"><svg viewBox="0 0 40 40"><clipPath id="scblk"><path d="${SHIELD}"/></clipPath><path class="empty" d="${SHIELD}"/><g clip-path="url(#scblk)"><rect width="40" height="40"/><path class="split" d="M25 0L18 10L25 16L15 25L21 30L18 40"/></g><path class="edge" d="${SHIELD}"/></svg><b></b></span><span class="hp"><svg viewBox="0 0 40 40"><clipPath id="hchero"><path d="${HEART}"/></clipPath><path class="empty" d="${HEART}"/><g clip-path="url(#hchero)"><rect class="lost" width="40" height="40"/><rect class="left" width="40" height="40"/><path class="level" d="M0 0H40"/></g><path class="edge" d="${HEART}"/></svg><b></b></span>`;
   $('nums').appendChild(el);
   const heat = flameChip('heat hidden'); el.prepend(heat);
-  heroB = { el, heat, heatV: 0, blk: el.querySelector('.blk'), heart: el.querySelector('.hp'), fill: el.querySelector('rect'), hp: null, max: 0, block: 0 };
+  heroB = { el, heat, heatV: 0, blk: el.querySelector('.blk'), heart: el.querySelector('.hp'), fill: el.querySelectorAll('.hp rect,.hp .level'), hp: null, max: 0, block: 0 };
 }
 function updateHeroBadge(w, h) {
-  if (!run || state !== 'room') { heroB?.el.classList.add('hidden'); heroB?.tree?.remove(); if (heroB) heroB.tree = null; $('hurt').classList.remove('low'); return; }
+  if (!run || state !== 'room') { heroB?.el.classList.add('hidden'); heroB?.tree?.remove(); if (heroB) heroB.tree = null; $('danger').className = ''; return; }
   if (!heroB?.el.isConnected) makeHeroBadge();
   const b = heroB, hp = Math.ceil(run.hp), block = P.ward > 0 ? Math.ceil(P.block) : 0;
   b.el.classList.remove('hidden');
   if (b.hp !== hp || b.max !== run.maxHp) {
     const was = b.hp; b.hp = hp; b.max = run.maxHp;
     b.heart.querySelector('b').textContent = hp;
-    b.fill.style.transform = `translateY(${4 + 31 * (1 - clamp(run.hp / run.maxHp, 0, 1))}px)`;
-    const low = hp <= run.maxHp * 0.3;
-    b.el.classList.toggle('low', low); $('hurt').classList.toggle('low', low);
+    for (const f of b.fill) f.style.transform = `translateY(${4 + 31 * (1 - clamp(run.hp / run.maxHp, 0, 1))}px)`;
+    const low = hp <= run.maxHp * LOW_HP, dire = hp <= run.maxHp * DIRE_HP;
+    b.el.classList.toggle('low', low); b.el.classList.toggle('dire', dire);
+    $('danger').className = dire ? 'low dire' : low ? 'low' : '';
     if (was !== null && hp < was) popBadge(b.heart, 2.1, 480);
     else if (was !== null && hp > was) popBadge(b.heart, 1.4, 320);
   }
   if (b.block !== block) {
     b.blk.classList.toggle('hidden', !block); b.blk.querySelector('b').textContent = block;
     popBadge(b.blk, 1.5, 320); b.block = block;
+  }
+  if (block) {
+    b.blk.querySelector('rect').style.transform = `translateY(${3 + 34 * (1 - clamp(P.block / blockLeft.max, 0, 1))}px)`;
+    b.blk.classList.toggle('thin', blockLeft.thin); b.blk.classList.toggle('soon', blockLeft.soon);
   }
   const heat = P.heat || 0;
   if (b.heatV !== heat) {
@@ -4699,6 +4991,11 @@ function updateHeroBadge(w, h) {
 // Lightning's bolt fills in thirds like the flame; below it, how often spells jump. Arcane's ring has one piece per cast
 // until a spell repeats; it glows when the next one will. The tree wears its attack at its foot, and one leaf
 // for each Nature cast it needs for the next +1.
+// A ring in `gap` pieces, `n` of them lit, with a sign in the middle.
+function ringSvg(n, gap, sign = '') {
+  const at = a => `${(20 + Math.sin(a) * 14).toFixed(1)} ${(20 - Math.cos(a) * 14).toFixed(1)}`, turn = Math.PI * 2 / gap;
+  return `<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="19"/>${Array.from({ length: gap }, (_, i) => `<path class="${i < n ? 'on' : ''}" d="M${at(i * turn + 0.17)}A14 14 0 0 1 ${at((i + 1) * turn - 0.17)}"/>`).join('')}${sign}</svg>`;
+}
 function traitChips(b, w, h) {
   const ch = P.charge || 0;
   const bolt = ch > 0 || deckHas('lightning'); // there from the start, empty, so you see that it fills
@@ -4712,10 +5009,15 @@ function traitChips(b, w, h) {
   if ((b.beatV || '') !== beat) {
     if (!b.beat) { b.beat = document.createElement('span'); b.el.prepend(b.beat); }
     const n = P.beat || 0, gap = beatGap(), ready = n === gap - 1; b.beat.className = `beat${beat ? '' : ' hidden'}${ready ? ' ready' : ''}`;
-    const at = a => `${(20 + Math.sin(a) * 14).toFixed(1)} ${(20 - Math.cos(a) * 14).toFixed(1)}`, turn = Math.PI * 2 / gap;
-    const ring = Array.from({ length: gap }, (_, i) => `<path class="${i < n ? 'on' : ''}" d="M${at(i * turn + 0.17)}A14 14 0 0 1 ${at((i + 1) * turn - 0.17)}"/>`).join('');
-    b.beat.innerHTML = `<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="19"/>${ring}</svg><b>${ready ? 'x2' : ''}</b>`;
+    b.beat.innerHTML = `${ringSvg(n, gap)}<b>${ready ? 'x2' : ''}</b>`;
     if (beat) popBadge(b.beat, n ? 1.35 : 1.8, 320); b.beatV = beat;
+  }
+  const tc = circleOn('tearcircle'), tear = tc ? `${tc.tears || 0}/${tearGap(tc)}` : '';
+  if ((b.tearV || '') !== tear) {
+    if (!b.tear) { b.tear = document.createElement('span'); b.el.prepend(b.tear); }
+    const n = tc?.tears || 0, gap = tc ? tearGap(tc) : 1, ready = tc && n >= gap - 1; b.tear.className = `beat tear${tear ? '' : ' hidden'}${ready ? ' ready' : ''}`;
+    b.tear.innerHTML = `${ringSvg(n, gap, '<path class="card" d="M15 12H25V28L22.500 25.500L20 28L17.500 25.500L15 28Z"/>')}<b>${ready ? 'Next!' : ''}</b>`;
+    if (tear) popBadge(b.tear, n ? 1.35 : 1.8, 320); b.tearV = tear;
   }
   const T = P.tree;
   if (!T) { b.tree?.remove(); b.tree = null; return; }
@@ -5785,6 +6087,18 @@ const flakeImg = document.createElement('canvas');
   c.fillStyle = g; c.fillRect(0, 0, 32, 32);
 }
 let chillK = 0, chillGust = 0, flakes = [], padBox = null;
+// Danger: red thorns grow in from the screen edges. CSS makes them pulse, faster when you are nearly dead.
+function drawDanger() {
+  const cv = $('danger'), w = cv.width = innerWidth, h = cv.height = innerHeight, c = cv.getContext('2d'), m = Math.min(w, h), deep = m * 0.17;
+  for (const [x0, y0, x1, y1] of [[0, 0, deep, 0], [w, 0, w - deep, 0], [0, 0, 0, deep], [0, h, 0, h - deep]]) {
+    const g = c.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, 'rgba(255,38,20,.85)'); g.addColorStop(0.35, 'rgba(230,24,8,.4)'); g.addColorStop(1, 'rgba(214,13,0,0)');
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+  }
+  c.fillStyle = 'rgba(214,13,0,.8)';
+  const edge = (len, at) => { for (let d = 0, i = 0; d < len; i++) { const wide = m * rand(0.05, 0.09), tall = m * (i % 2 ? rand(0.025, 0.045) : rand(0.06, 0.11)); c.beginPath(); c.moveTo(...at(d, 0)); c.lineTo(...at(d + wide * rand(0.3, 0.7), tall)); c.lineTo(...at(d + wide, 0)); c.fill(); d += wide; } };
+  edge(w, (d, i) => [d, i]); edge(w, (d, i) => [d, h - i]); edge(h, (d, i) => [i, d]); edge(h, (d, i) => [w - i, d]);
+}
 function drawFrost() {
   const w = frostCv.width = snowCv.width = innerWidth, h = frostCv.height = snowCv.height = innerHeight, c = frostCv.getContext('2d');
   const m = Math.min(w, h), deep = m * 0.2;
@@ -5846,9 +6160,10 @@ function frame(now) {
   const raw = Math.min(0.05, (now - last) / 1000); last = now;
   if (hitStop > 0) hitStop -= raw; // brief slow motion as a room-wide hit lands
   const iceDraw = state === 'room' && pad.strokes.length && draftSpell && SPELLS[draftSpell]?.el === 'ice';
-  const dt = raw * (state === 'room' ? peekSlow * (hitStop > 0 ? 0.3 : 1) * (iceDraw ? 0.45 : 1) : 1);
+  const dt = raw * (state === 'room' ? peekSlow * (hitStop > 0 ? 0.3 : 1) * (iceDraw ? 0.45 : 1) * easeIn(raw) : 1);
   updatePreview(now / 1000);
-  const live = state === 'room' && !paused;
+  const live = state === 'room' && !paused && !lesson;
+  if (lesson) lessonFrame();
   updateChill(live && !!iceDraw, raw);
   if (live) update(dt);
   else if (state === 'title' || state === 'map' || state === 'screen' || state === 'won' || state === 'test') idle(dt);
@@ -5869,6 +6184,7 @@ function frame(now) {
   camera.lookAt(camTarget);
   placeView(dt);
   renderer.render(scene, camera);
+  markGoal();
 }
 function idle(dt) {
   const t = performance.now() / 1000;
@@ -5888,7 +6204,9 @@ function update(dt) {
   collide(P, 0.4);
   P.moving += (ml - P.moving) * Math.min(1, dt * 10);
   updateFacing(mx, mz, ml, dt);
-  if (ml > 0.15 && run.tutorial && tut === 0) tutorialStep('move');
+  if (ml > 0.15) learned('move');
+  tickLessons(dt);
+  if (lesson) return;
   tickHand(dt); tickCircles(dt); tickTree(dt); tickOrbs(dt); keepUi();
   rosterFrame(dt);
   updateElements(dt); updateGrowth(dt);
@@ -6159,7 +6477,7 @@ function resize() {
   pMat.uniforms.uScale.value = (h * dpr) / (2 * Math.tan(camera.fov * Math.PI / 360));
   viewKey = '';
   for (const s of surfaces) s.resize();
-  drawFrost();
+  drawFrost(); drawDanger();
   $('rot').classList.toggle('hidden', !(h > w && state === 'room'));
 }
 addEventListener('resize', resize);
@@ -6183,7 +6501,8 @@ Object.defineProperty(window.__spellbound, 'supers', { get: () => superCount });
 Object.defineProperty(window.__spellbound, 'zones', { get: () => zones });
 window.__spellbound.planFor = (n, lv = 1) => { const st = { ...stats(n, lv) }; return spellPlan(n, st, modFor(n, null), primeNow(n).pk); };
 Object.assign(window.__spellbound, { crack, breakIce, gainHeat, stats });
-window.__spellbound.shell = shell; window.__spellbound.testFight = testFight; window.__spellbound.testCfg = testCfg; window.__spellbound.keepCard = keepCard; window.__spellbound.rawHand = () => hand; window.__spellbound.padStrokes = () => pad.strokes.length; window.__spellbound.padDraw = () => pad.draw(); window.__spellbound.step = dt => update(dt);
+window.__spellbound.shell = shell; window.__spellbound.testFight = testFight; window.__spellbound.testCfg = testCfg; window.__spellbound.keepCard = keepCard; window.__spellbound.castFromHand = castFromHand; window.__spellbound.hurtPlayer = hurtPlayer; window.__spellbound.testMenu = testMenu; window.__spellbound.P = P; window.__spellbound.crack = crack; window.__spellbound.rawHand = () => hand; window.__spellbound.padStrokes = () => pad.strokes.length; window.__spellbound.padDraw = () => pad.draw(); window.__spellbound.step = dt => update(dt);
+Object.defineProperty(window.__spellbound, 'lesson', { get: () => lesson });
 window.__spellbound.setHand = (n, i = 0) => { if (hand) { hand.slots[i] = newCard(n); run.spells[n] ||= 1; hand.ver++; } };
 Object.defineProperty(window.__spellbound, 'inks', { get: () => inks.length });
 Object.defineProperty(window.__spellbound, 'room', { get: () => room });

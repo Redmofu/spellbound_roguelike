@@ -229,6 +229,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .badge .charge rect{fill:#8ff0e6}.badge .charge .edge{stroke:#f2fffd}.badge .charge .empty{fill:#1f4643}
 .badge.hero .charge{width:calc(44px*var(--k,1));height:calc(44px*var(--k,1));align-self:flex-end}
 .badge.hero .beat{width:40px;height:40px;align-self:flex-end}.beat circle{fill:#332929}.beat path{fill:none;stroke:#24476e;stroke-width:8}.beat path.on{stroke:#5fb0ff}
+.badge.hero .beat .card{fill:#f3e2d3;stroke:none}.badge.hero .tear path:not(.card){stroke:#6b2a22}.badge.hero .tear path.on{stroke:#ff5b47}.badge.hero .tear.ready path:not(.card){stroke:#ffd9d3}.badge.hero .tear.ready circle{fill:#a32921;stroke:#ffd9d3}.badge.hero .tear b{white-space:nowrap}
+.decksec{margin:4px 0;text-align:center}
 .beat.ready circle{fill:#1c5fae;stroke:#d6eaff;stroke-width:2}.beat.ready path{stroke:#d6eaff}
 .badge.treeb{z-index:500;align-items:flex-end}.badge.treeb.young .atk{filter:grayscale(1) brightness(.7)}
 .badge.treeb .lf{width:19px;height:25px;margin-left:1px}.badge.treeb .lf path{fill:#4d2220;stroke:#ffd9d3;stroke-width:4;stroke-linejoin:miter}.badge.treeb .lf.on path{fill:#ff8f80}
@@ -244,7 +246,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .badge .crk .lit{fill:#d9fffa;stroke:none}
 .badge .crk .split{fill:none;stroke:#0d3532;stroke-width:3;opacity:0}
 .badge .crk b,.badge :is(.heat,.charge,.beat) b{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:-5px}
-.badge .crk b{font-size:18px;color:#a5f7ee}.badge.hero .heat b{font-size:21px;color:#ffd36b}.badge.hero .charge b{white-space:nowrap;font-size:19px;color:#d9fffa}.badge.hero .beat b{font-size:21px;color:#a9d4ff}
+.badge .crk b{font-size:18px;color:#a5f7ee}.badge.hero .heat b{font-size:21px;color:#ffd36b}.badge.hero .charge b{white-space:nowrap;font-size:19px;color:#d9fffa}.badge.hero .beat b{font-size:21px;color:#a9d4ff}.badge.hero .tear.beat b{font-size:19px;color:#ffb3a5}
 .badge .crk:is([data-n="1"],[data-n="2"]) .left path,.badge .crk[data-n="2"] .right path{fill:#14605b}
 .badge .crk g{transform-box:view-box;transition:transform .16s ease-out}
 .badge .crk:is([data-n="1"],[data-n="2"]) .left{transform:translate(-10px,9px) rotate(-34deg)}
@@ -257,10 +259,27 @@ button{font:inherit;color:inherit;cursor:pointer}
 .strip .hot{color:#ffd36b}
 .badge.hero.low .hp{animation:beat .75s ease-in-out infinite}
 @keyframes beat{0%,60%,100%{scale:1}25%{scale:1.32}}
-#hurt.low{animation:lowhp 1.5s ease-in-out infinite alternate}
-@keyframes lowhp{from{opacity:.18}to{opacity:.5}}
-@media (prefers-reduced-motion:reduce){.badge.hero.low .hp{animation:none}#hurt.low,#keepbtn.soon{animation:none}#hurt.low{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.badge.hero.low .hp{animation:none}#keepbtn.soon{animation:none}}
 .num{z-index:1100;position:absolute;font-weight:800;font-size:20px;text-shadow:0 2px 0 #000,0 0 6px rgba(0,0,0,.6);transform:translate(-50%,-50%);white-space:nowrap}
+/* A bigger heart with a clear level, danger edges, and a Block shield that empties, cracks and blinks before it is gone */
+#danger{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;opacity:0;transition:opacity .4s}
+#danger.low{animation:danger 1.5s ease-in-out infinite alternate;--a:.3;--b:.7}
+#danger.dire{animation-duration:.55s;--a:.6;--b:1}
+@keyframes danger{from{opacity:var(--a)}to{opacity:var(--b)}}
+:root .badge.hero .hp{width:52px;height:52px}:root .badge.hero .hp b{font-size:29px}
+:root .badge.hero .blk{width:46px;height:46px;align-self:center}:root .badge.hero .blk b{font-size:27px}
+:root .badge.hero .empty{fill:#240f0e}
+:root .badge.hero .hp .lost{fill:#ffd9d3;transition:transform .5s ease-in .45s}
+.badge.hero .level{stroke:#ffb3a5;stroke-width:3;fill:none;transition:transform .25s ease-out}
+:root .badge.hero.dire .hp{animation-duration:.5s}
+:root .badge.hero.low .hp .edge{stroke:#fff}
+:root .badge.hero .blk .empty{fill:#10233a}:root .badge.hero .blk rect{fill:#3d97f0}
+:root .badge.hero .blk .edge{fill:none;stroke:#d6eaff}
+:root .badge.hero .blk .split{fill:none;stroke:#0b1a2c;stroke-width:4;stroke-linejoin:miter;opacity:0}
+:root .badge.hero .blk.thin .split{opacity:1}
+:root .badge.hero .blk.soon{animation:beat .5s ease-in-out infinite}
+:root .badge.hero .blk.soon .edge{stroke:#ff4a38;stroke-width:4}
+@media (prefers-reduced-motion:reduce){#danger.low{animation:none;opacity:.55}#danger.dire{opacity:.9}:root .badge.hero .blk.soon{animation:none}}
 #banner{position:absolute;left:0;right:0;top:34%;text-align:center;z-index:7;pointer-events:none;font-weight:800;font-size:clamp(28px,6vw,48px);text-shadow:0 3px 0 #000,0 0 20px rgba(255,179,170,.6);opacity:0;transition:opacity .3s}
 #banner small{display:block;font-size:16px;opacity:.85}
 #hurt{position:absolute;inset:0;pointer-events:none;z-index:3;box-shadow:inset 0 0 120px rgba(255,47,30,.85);opacity:0;transition:opacity .25s}
@@ -271,6 +290,31 @@ button{font:inherit;color:inherit;cursor:pointer}
 #tip{position:absolute;z-index:8;border:1.5px solid var(--cyan);border-radius:0;padding:7px 12px;font-weight:700;font-size:15px;line-height:1.3;pointer-events:none;text-align:center;
   top:calc(8px + var(--safe-top));left:calc(var(--safe-left) + 338px);right:calc(var(--safe-right) + 122px)}
 @media (orientation:portrait){#tip{top:calc(118px + var(--safe-top));left:12px;right:12px;margin:0 auto;max-width:420px}}
+
+/* Lessons: the fight waits, all but the place to press is dimmed, an arrow points there and a line shows the movement */
+#lesson{position:absolute;inset:0;z-index:9;pointer-events:none;padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left)}
+#lesson svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+#lesson .dim{fill:rgba(20,9,8,.66);fill-rule:evenodd}
+#lesson .rim{fill:none;stroke:#fff3ee;stroke-width:2.5}
+#lesson .way,#lesson .go{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke:#fff3ee}
+#lesson .way{stroke-width:5;opacity:.3}
+#lesson .go{stroke-width:6;stroke-dasharray:1;animation:showway 1.8s linear infinite}
+#lesson .dot{fill:#d60d00;stroke:#fff3ee;stroke-width:2.5}
+@keyframes showway{0%,8%{stroke-dashoffset:1}65%,100%{stroke-dashoffset:0}}
+#lesson .arr{fill:#ff3a26;stroke:#fff3ee;stroke-width:2.5;stroke-linejoin:miter;animation:point .7s ease-in-out infinite alternate}
+@keyframes point{from{transform:translateX(-7px)}to{transform:none}}
+#lesson .say{position:absolute;left:0;top:0;width:max-content;max-width:min(250px,calc(100vw - 32px));padding:10px 14px 12px;text-align:center;background:var(--paper);color:var(--dark);clip-path:var(--blade)}
+#lesson .say p{margin:0 0 8px;font-size:18px;line-height:1.2}
+#lesson .say .btn{pointer-events:auto;min-height:44px;padding:6px 26px;color:#fff3ee}
+#lesson .nudge{animation:nudge .3s}
+@keyframes nudge{25%{translate:-6px 0}75%{translate:6px 0}}
+/* upright the chest and the door are right below the cards, so the text stands under the fight instead */
+@media (orientation:portrait){:root #tip,:root #bossbar:not(.hidden)~#tip{top:calc(var(--split) + 8px)}}
+#app:has(#lesson:not(.hidden)) :is(#rot,.zhint,#tip){display:none}#app:has(#peek:not(.hidden)) #lesson{visibility:hidden}
+#goal{position:absolute;left:0;top:0;z-index:4;pointer-events:none}
+#goal i{position:absolute;left:-13px;top:-34px;width:26px;height:30px;background:#ff3a26;clip-path:polygon(34% 0,66% 0,62% 46%,100% 38%,50% 100%,0 38%,38% 46%);animation:hop .6s ease-in-out infinite alternate;filter:brightness(1.1)}
+@keyframes hop{to{transform:translateY(-8px)}}
+@media (prefers-reduced-motion:reduce){#lesson .go,#lesson .arr,#lesson .nudge,#goal i{animation:none}}
 
 /* Screens */
 #screen{position:absolute;inset:0;z-index:10;background:radial-gradient(ellipse at 50% 0%,rgba(112,31,22,.75),rgba(27,11,10,.95));overflow:hidden;padding:calc(14px + var(--safe-top)) calc(14px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(14px + var(--safe-left))}
@@ -346,6 +390,11 @@ p{margin:6px 0 12px;max-width:62ch}
 }
 .spellc .price{white-space:nowrap;--tip:7px;clip-path:var(--tips);left:50%;bottom:-3.5%;transform:translateX(-50%);padding:3px 14px;font-size:16px;line-height:1.2;color:var(--gold);background:#20100f}
 .spellc.cant{filter:brightness(.6) drop-shadow(0 5px 5px rgba(0,0,0,.5))}
+/* Shop prices: white = you can buy it, red = not enough gold. A card you can't buy is dimmed, but not its price */
+:root .price{color:#fff}:root .cant .price{color:#ff5b47}
+:root .cant:has(.price){filter:drop-shadow(0 5px 5px rgba(0,0,0,.5))}:root .cant:has(.price) .in::before,:root .cant .in:has(.price)>:not(.price){filter:brightness(.55)}
+:root .svc .cost{display:inline-block;--tip:7px;clip-path:var(--tips);padding:2px 14px;font-size:16px;line-height:1.2;color:#fff;background:#20100f}
+:root .svc:disabled{opacity:1}:root .svc:disabled>*{opacity:.55}:root .svc:disabled>:has(.cost){opacity:1}:root .svc .cost.no{color:#ff5b47}
 .spellc.gone .in{display:grid;place-items:center;border:2px dashed var(--line);border-radius:0;color:var(--ink);opacity:.5}
 button.spellc:focus-visible{outline:3px solid var(--cyan);outline-offset:5px}
 @media (hover:hover){button.spellc:not(.cant):hover{transform:translateY(-4px)}}
@@ -588,7 +637,7 @@ button.relic{border:0;padding:3px}
 <div id="app">
   <canvas id="gl"></canvas>
   <canvas id="frost" aria-hidden="true"></canvas><canvas id="snow" aria-hidden="true"></canvas>
-  <div id="hurt"></div>
+  <canvas id="danger" aria-hidden="true"></canvas><div id="hurt"></div>
   <div id="hud" class="hidden">
     <div>
       <div id="bars">
@@ -610,6 +659,7 @@ button.relic{border:0;padding:3px}
   <div id="banner"></div>
   <button class="btn hidden" id="deckbtn"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="11" height="15" rx="2"/><path d="M6 6.5L4.6 7a1.6 1.6 0 0 0-1 2l3.6 10.6a1.6 1.6 0 0 0 2 1L13 19.4"/></svg>Deck <b></b></button>
   <div id="deck" class="hidden"></div><button id="pgup" class="hidden" aria-label="Page up"></button><button id="pgdn" class="hidden" aria-label="Page down"></button><div id="kwtip" class="hidden"></div><div id="zoom" class="hidden"></div><div id="practice" class="hidden"></div><div id="tip" class="hidden"></div>
+  <div id="goal" class="hidden"><i></i></div><div id="lesson" class="hidden"></div>
   <div id="rot" class="hidden">Turn your phone sideways for more room</div>
   <div id="screen"><div class="wrap"><h1 class="logo">Spellbound</h1><p class="lead">Loading the magic…</p></div></div>
 </div>
