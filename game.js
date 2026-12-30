@@ -1607,6 +1607,10 @@ function spawnEnemy(type, x, z) {
   const e = { type, def, model, x, z, vx: 0, vz: 0, hp, maxHp: hp, r: def.r, t: rand(0, 2), cd: rand(1, 2.2), state: 'move', st: 0, frozen: 0, slow: 0, flash: 0, dmg: Math.round(def.dmg * (def.boss ? 1 : 1 + run.floor * 0.04)), barY: { slime: 1.2, imp: 1.6, knight: 2.4, witch: 0, wisp: 2.5, shield: 1.8 }[type], face: 0, slowT: 0, burn: 0, burnTick: 0 };
   if (def.barY != null) e.barY = def.barY;
   if (room?.kind !== 'boss' && TURN_REACH[type] && e.dmg) e.dmg += VOLLEY.dmg; // fewer attacks, so each one hurts more
+  if (fierce() && !def.elite) { // normal fights only: bosses, elites and Keepers keep their numbers
+    e.hp = e.maxHp = Math.round(hp * fierceNow(FIERCE.hp) + 0.2);
+    if (e.dmg) e.dmg += Math.round(fierceNow(FIERCE.dmg));
+  }
   rosterInit(e);
   enemies.push(e);
   emit(x, 0.5, z, { n: 18, color: '#d60d00', speed: 4, life: 0.5 });
@@ -4530,7 +4534,8 @@ const upd = {
     e.model.wings.forEach(w => w.rotation.y = w.userData.side * (0.6 + Math.sin(e.t * 18) * 0.5));
     if (e.cd <= 0 && d < 12 && !fl) {
       e.cd = rand(1.8, 2.6) - Math.min(0.6, run.floor * 0.08);
-      enemyShot(e.x, e.z, dx / d, dz / d, 6.5, e.dmg, 0xff3b26);
+      const [lx, lz] = leadDir(e, 6.5); enemyShot(e.x, e.z, lx, lz, 6.5, e.dmg, 0xff3b26);
+      if (fierce() && depth(run.floor) >= 5) later(0.35, () => { const x = P.x - e.x, z = P.z - e.z, l = Math.hypot(x, z) || 1; enemyShot(e.x, e.z, x / l, z / l, 6.5, e.dmg, 0xff3b26); }, e); // and one where you stand
     }
   },
   wisp(e, dt, dx, dz, d) {
@@ -4540,7 +4545,7 @@ const upd = {
     e.vx += (tx - e.vx) * 2 * dt; e.vz += (tz - e.vz) * 2 * dt;
     e.model.body.position.y = 1.9 + Math.sin(e.t * 3) * 0.2;
     if (Math.random() < 0.3) emit(e.x, e.model.body.position.y + 0.3, e.z, { n: 1, color: '#a2f6ec', speed: 0.3, up: 1, life: 0.5, size: 0.3, grav: -1 });
-    if (e.cd <= 0 && d < 11 && !fl) { e.cd = rand(2.2, 3); enemyShot(e.x, e.z, dx / d, dz / d, 5, e.dmg, 0x56e0d2).hex = true; }
+    if (e.cd <= 0 && d < 11 && !fl) { e.cd = rand(2.2, 3); const [lx, lz] = leadDir(e, 5); enemyShot(e.x, e.z, lx, lz, 5, e.dmg, 0x56e0d2).hex = true; }
   },
   shield(e, dt, dx, dz, d) {
     e.t += dt; e.cd -= dt;
@@ -5390,16 +5395,31 @@ function rosterIntent(e) {
 const VOLLEY = { calm: 3.2, first: 2.2, warn: 1.2, step: 0.85, max: 3, dmg: 1 };
 const TURN_REACH = { slime: 5, splitter: 5, splitling: 5, thornback: 3.2, shield: 3.2, leech: 3.2, imp: 11, wisp: 10, hexer: 12, ink: 11 };
 let calmT = VOLLEY.first, turnNo = 0;
+// Normal fights bite harder than the enemies that come along with elites and bosses. Pairs: on the first floor, on the last.
+const FIERCE = { hp: [1.25, 1], dmg: [0, 1], calm: 2.4, step: 0.75, lead: 0.75, rush: 4.6 };
+const fierce = () => room?.kind === 'fight' && !run.tutorial;
+const fierceNow = ([a, b]) => lerp(a, b, depth(run.floor) / 6);
+const calmLen = () => fierce() ? FIERCE.calm : VOLLEY.calm;
+// Where you will be in s seconds if you keep walking, so walking in one direction is no longer always safe.
+function leadSpot(s) {
+  const k = fierce() ? s * FIERCE.lead : 0;
+  return [clamp(P.x + (P.vx || 0) * k, -RW / 2 + 0.4, RW / 2 - 0.4), clamp(P.z + (P.vz || 0) * k, -RH / 2 + 0.4, RH / 2 - 0.4)];
+}
+function leadDir(e, speed) {
+  const [x, z] = leadSpot(Math.hypot(P.x - e.x, P.z - e.z) / speed), dx = x - e.x, dz = z - e.z, d = Math.hypot(dx, dz) || 1;
+  return [dx / d, dz / d];
+}
 function tickVolley(dt) {
   if (room.kind === 'boss' || room.cleared) return;
   const foes = enemies.filter(e => !e.dead && TURN_REACH[e.type]);
   if (!foes.length) { calmT = VOLLEY.first; return; }
-  if (foes.some(e => e.turn != null)) { calmT = VOLLEY.calm; return; }
+  if (foes.some(e => e.turn != null)) { calmT = calmLen(); return; }
   if ((calmT -= dt) > 0) return;
   const far = e => Math.hypot(P.x - e.x, P.z - e.z);
   const ready = foes.filter(e => !(e.frozen > 0) && far(e) < TURN_REACH[e.type] && (TURN_REACH[e.type] < 6 || seesYou(e)));
   ready.sort((a, b) => (a.turnNo || 0) - (b.turnNo || 0) || far(a) - far(b)); // whoever has waited longest
-  ready.slice(0, VOLLEY.max).forEach((e, i) => { e.turn = e.turnLen = VOLLEY.warn + i * VOLLEY.step; e.turnNo = ++turnNo; warnRing(e); });
+  const step = fierce() ? FIERCE.step : VOLLEY.step;
+  ready.slice(0, VOLLEY.max).forEach((e, i) => { e.turn = e.turnLen = VOLLEY.warn + i * step; e.turnNo = ++turnNo; warnRing(e); });
   if (ready.length) sfx('cast');
 }
 // A red ring closes in on the enemy; when it arrives, the attack comes.
@@ -5422,6 +5442,7 @@ function takeTurns() {
       e.turn -= dt;
       e.cd = e.turn > 0 ? Math.min(e.turn, 1.3) + dt : 0;
       base(e, dt, dx, dz, d);
+      if (fierce() && ['thornback', 'leech'].includes(type) && e.turn < 0.6 && d > e.r + 0.5) { e.vx = dx / d * FIERCE.rush; e.vz = dz / d * FIERCE.rush; } // slow walkers rush you when they attack
       if (e.turn <= 0 && (e.cd > 0.2 || e.turn < -1.6)) e.turn = null; // it attacked, or never got the chance
     };
   }
@@ -5442,7 +5463,7 @@ function pounce(e, dt, dx, dz, d) {
     e.vx += (dx / d * near * e.def.speed - e.vx) * 6 * dt; e.vz += (dz / d * near * e.def.speed - e.vz) * 6 * dt;
     b.position.y = 0; b.scale.set(1 + sq * 0.35, 1 - sq * 0.45, 1 + sq * 0.35);
     if (e.turn < 0.35 && !e.aim) {
-      const l = Math.min(d, 4); e.aim = [e.x + dx / d * l, e.z + dz / d * l];
+      const [px, pz] = leadSpot(0.35 + LEAP), ax = px - e.x, az = pz - e.z, ad = Math.hypot(ax, az) || 1, l = Math.min(ad, 4); e.aim = [e.x + ax / ad * l, e.z + az / ad * l];
       discFx(...e.aim, e.r + 0.45, '#ff2a14', 0.35 + LEAP, 0.45);
     }
     if (e.turn <= 0) { e.state = 'dash'; e.st = LEAP; e.bit = false; e.vx = (e.aim[0] - e.x) / LEAP; e.vz = (e.aim[1] - e.z) / LEAP; }
@@ -6202,6 +6223,7 @@ function update(dt) {
   const sp = P.speed * (has('boots') ? 1.18 : 1) * (P.slowT > 0 ? 0.5 : 1) * (P.hasteT > 0 ? 1.4 : 1);
   P.x += mx * sp * dt; P.z += mz * sp * dt;
   collide(P, 0.4);
+  { const k = Math.min(1, dt * 8); P.vx = (P.vx || 0) + (mx * sp - (P.vx || 0)) * k; P.vz = (P.vz || 0) + (mz * sp - (P.vz || 0)) * k; } // how you are walking, for enemies that aim ahead
   P.moving += (ml - P.moving) * Math.min(1, dt * 10);
   updateFacing(mx, mz, ml, dt);
   if (ml > 0.15) learned('move');
